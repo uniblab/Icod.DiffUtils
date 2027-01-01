@@ -37,7 +37,7 @@ using Icod.DiffUtils.Shared.Lines;
 
 /// <summary>Implements side-by-side comparison and interactive merging.</summary>
 public static class Command {
-	private const string VersionText = "sdiff (Icod.DiffUtils) 1.0";
+	private static string VersionText => $"sdiff (Icod.DiffUtils) {typeof( Command ).Assembly.GetName().Version!.ToString( 3 )}";
 
 	/// <summary>Runs the command synchronously using supplied text streams.</summary>
 	/// <param name="arguments">The command-line arguments.</param>

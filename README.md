@@ -190,14 +190,11 @@ Repository versioning is centralized in the root
 [`Directory.Build.props`](Directory.Build.props). `VersionPrefix` is the single
 authoritative release-version literal; `Version`, `PackageVersion`,
 `AssemblyVersion`, and `FileVersion` are derived from it for all production
-projects.
+projects. Both NuGet packages share the same release version.
 
-Version `1.0.3` does not intentionally change command behavior or user-visible
-functionality. The version bump primarily records documentation, licensing, and
-repository metadata corrections: the source and project files now carry explicit
-GPL/LGPL notices, the build/release documentation reflects the normalized CI/CD
-workflow, and repository version metadata is centralized for consistent package
-and executable releases.
+Version `1.0.4` uses `Icod.Expressions` 1.0.0 for GNU basic regular expressions
+in `diff` and `sdiff`. All five commands report the full release version with
+`--version`, whether run directly or through `diffutil`.
 
 ## Continuous integration
 

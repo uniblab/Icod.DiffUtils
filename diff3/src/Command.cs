@@ -34,7 +34,7 @@ using Icod.DiffUtils.Shared.Merge;
 
 /// <summary>Implements <c>diff3 [OPTION]... MYFILE OLDFILE YOURFILE</c>.</summary>
 public static class Command {
-	private const string VersionText = "diff3 (Icod.DiffUtils) 1.0";
+	private static string VersionText => $"diff3 (Icod.DiffUtils) {typeof( Command ).Assembly.GetName().Version!.ToString( 3 )}";
 
 	/// <summary>Runs the command synchronously using supplied text streams.</summary>
 	public static int Run(

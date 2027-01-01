@@ -37,7 +37,7 @@ using Icod.DiffUtils.Shared;
 /// <summary>Implements the byte-oriented GNU <c>cmp</c> command.</summary>
 public static class Command {
 	private const int ComparisonBufferSize = StreamOperations.DefaultBufferSize;
-	private const string VersionText = "cmp (Icod.DiffUtils) 1.0";
+	private static string VersionText => $"cmp (Icod.DiffUtils) {typeof( Command ).Assembly.GetName().Version!.ToString( 3 )}";
 	private static readonly NumericSuffixTable CmpSuffixes = CreateCmpSuffixes();
 
 	private sealed class CmpUsageException : Exception {
