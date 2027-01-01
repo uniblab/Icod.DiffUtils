@@ -36,7 +36,7 @@ using Icod.DiffUtils.Shared.Lines;
 
 /// <summary>Implements the line-oriented GNU <c>diff</c> command.</summary>
 public static class Command {
-	private const string VersionText = "diff (Icod.DiffUtils) 1.0";
+	private static string VersionText => $"diff (Icod.DiffUtils) {typeof( Command ).Assembly.GetName().Version!.ToString( 3 )}";
 
 	/// <summary>Runs the command synchronously using supplied text streams.</summary>
 	public static int Run(

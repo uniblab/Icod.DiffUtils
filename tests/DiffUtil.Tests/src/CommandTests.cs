@@ -41,26 +41,17 @@ public sealed class CommandTests {
 		Assert.Equal( string.Empty, result.Stderr );
 	}
 
-	/// <summary>Verifies that every selector reaches the existing managed command implementation.</summary>
+	/// <summary>Verifies the router and each selected command report the package version.</summary>
 	[Theory]
-	[InlineData( "cmp", "cmp (Icod.DiffUtils)" )]
-	[InlineData( "diff", "diff (Icod.DiffUtils)" )]
-	[InlineData( "diff3", "diff3 (Icod.DiffUtils)" )]
-	[InlineData( "sdiff", "sdiff (Icod.DiffUtils)" )]
-	public async Task DispatchesVersionToSelectedCommand(
-		string commandName,
-		string expectedText
-	) {
-		var result = await RunAsync( commandName, "--version" );
-		Assert.Equal( 0, result.ExitCode );
-		Assert.Contains( expectedText, result.Stdout, StringComparison.Ordinal );
-		Assert.Equal( string.Empty, result.Stderr );
-	}
-
-	/// <summary>Verifies the router version follows assembly package metadata.</summary>
-	[Fact]
-	public async Task VersionUsesAssemblyInformationalVersion() {
-		var result = await RunAsync( "--version" );
+	[InlineData( "diffutil" )]
+	[InlineData( "cmp" )]
+	[InlineData( "diff" )]
+	[InlineData( "diff3" )]
+	[InlineData( "sdiff" )]
+	public async Task VersionUsesAssemblyInformationalVersion( string commandName ) {
+		var result = commandName == "diffutil"
+			? await RunAsync( "--version" )
+			: await RunAsync( commandName, "--version" );
 		Assert.Equal( 0, result.ExitCode );
 
 		var informationalVersion = typeof( Command ).Assembly
@@ -74,7 +65,7 @@ public sealed class CommandTests {
 		}
 
 		Assert.Equal(
-			$"diffutil (Icod.DiffUtils) {expectedVersion}{Environment.NewLine}",
+			$"{commandName} (Icod.DiffUtils) {expectedVersion}{Environment.NewLine}",
 			result.Stdout
 		);
 		Assert.Equal( string.Empty, result.Stderr );
