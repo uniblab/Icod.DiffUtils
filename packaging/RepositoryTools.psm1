@@ -106,6 +106,11 @@ function Get-ExecutableProjects {
     foreach ($projectPath in $ProjectPaths) {
         $outputType = Get-MSBuildProperty -ProjectPath $projectPath -Name 'OutputType' -Configuration $Configuration
         if ($outputType -in @('Exe', 'WinExe')) {
+            # After restore, Microsoft.NET.Test.Sdk can set OutputType to Exe.
+            $isTestProject = Get-MSBuildProperty -ProjectPath $projectPath -Name 'IsTestProject' -Configuration $Configuration
+            if ($isTestProject -eq 'true') {
+                continue
+            }
             $assemblyName = Get-MSBuildProperty -ProjectPath $projectPath -Name 'AssemblyName' -Configuration $Configuration
             if ([string]::IsNullOrWhiteSpace($assemblyName)) {
                 $assemblyName = [System.IO.Path]::GetFileNameWithoutExtension($projectPath)
