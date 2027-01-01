@@ -310,6 +310,25 @@ public sealed class CommandTests {
 		Assert.DoesNotContain( " | ", result.Output, StringComparison.Ordinal );
 	}
 
+	/// <summary>Both sides of a change must satisfy the GNU BRE backreference to suppress it.</summary>
+	[Fact]
+	public async Task IgnoreMatchingLinesChecksBackreferencesOnBothSides() {
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", "build 12-12\n" );
+		var matching = fixture.Write( "matching", "build 34-34\n" );
+		var different = fixture.Write( "different", "build 34-35\n" );
+		const string pattern = @"^build \([[:digit:]]\+\)-\1$";
+
+		var ignored = await RunAsync( "-s", "-I", pattern, left, matching );
+		Assert.Equal( 0, ignored.Status );
+		Assert.Equal( string.Empty, ignored.Output );
+		Assert.Equal( string.Empty, ignored.Error );
+
+		var visible = await RunAsync( "-s", "-I", pattern, left, different );
+		Assert.Equal( 1, visible.Status );
+		Assert.Contains( "build 34-35", visible.Output, StringComparison.Ordinal );
+		Assert.Equal( string.Empty, visible.Error );
+	}
 
 	/// <summary>Ignored one-sided changes use common-line gutters and respect left-column mode.</summary>
 	[Fact]

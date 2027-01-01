@@ -76,6 +76,22 @@ public sealed class CommandTests {
 		);
 	}
 
+	/// <summary>GNU BRE filters and function headings apply independently to unified output.</summary>
+	[Fact]
+	public async Task IgnoreMatchingLinesPreservesFunctionHeadingForRemainingChange() {
+		using var fixture = new FileFixture();
+		var first = fixture.Write( "first", "build 12-12\nSECTION 7\nunchanged\nold\n" );
+		var second = fixture.Write( "second", "build 34-34\nSECTION 7\nunchanged\nnew\n" );
+		var result = await RunAsync(
+			"-U0", "-I", @"^build \([[:digit:]]\+\)-\1$", "-F", @"^SECTION [[:digit:]]\+$",
+			"--label", "A", "--label", "B", first, second
+		);
+
+		Assert.Equal( 1, result.Status );
+		Assert.Equal( $"--- A{Nl}+++ B{Nl}@@ -4 +4 @@ SECTION 7{Nl}-old{Nl}+new{Nl}", result.Output );
+		Assert.Equal( string.Empty, result.Error );
+	}
+
 	/// <summary>Function context appears on the context hunk separator.</summary>
 	[Fact]
 	public async Task ContextFunctionAppearsOnHunkSeparator() {

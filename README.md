@@ -53,12 +53,13 @@ Command-specific concerns such as command-line policy, directory traversal,
 labels, binary reporting, output syntax, editor invocation, and interactive
 behavior remain in the individual command projects.
 
-General-purpose command-line, filesystem, stream, text, locale, process, and
-platform mechanics come from the published `Icod.CommandFramework` package
-rather than being duplicated in this repository.
-The `diff` and `sdiff` GNU basic regular-expression matching comes from
-`Icod.Expressions`; their other command and platform services still use
-`Icod.CommandFramework`.
+The commands use `Icod.CommandFramework` for command-line parsing, filesystem
+access, streams, text, locales and process services.
+
+`diff -I`, `diff -F` and `sdiff -I` use GNU basic regular expressions from
+`Icod.Expressions` 1.0.0. Both projects reference that package directly and
+use `extern alias Expressions` because CommandFramework 2.1.0 also defines
+the same regular-expression types.
 
 ## Compatibility philosophy
 
