@@ -18,9 +18,18 @@ parsing preserves quoted arguments and Windows path backslashes.
 `ProcessSDiffEditor` creates a CommandFramework `TemporaryWorkspace` for each edit.
 It opens the file reserved by `CreateFile`, closes the writer before launching
 the editor and reopens the path after a successful exit to pick up replacements.
-Disposal removes the registered file and its directory. If an editor leaves a
-backup or swap file, cleanup retries recursively inside that workspace. Cleanup
-is independent of cancellation and preserves the original editor result.
+
+Cancellation requests termination of the editor process tree and waits for
+the editor using the exit notification registered at launch. Workspace
+cleanup runs before the command returns, even when the command token is
+cancelled. If disposal leaves editor backups or swap files, cleanup removes
+them recursively inside that workspace.
+
+On Windows, another handle can temporarily prevent deletion. If the workspace
+remains after the first recursive pass, cleanup retries sharing, lock, access
+and directory-not-empty errors or pending deletion up to six times. Delays
+double from 10 to 320 ms. A persistent failure can leave files behind, but
+does not change the editor result or cancellation status.
 
 Merge output is written to a unique temporary file in the destination directory
 and replaces the requested path only after every difference is resolved. Quit,

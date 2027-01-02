@@ -64,21 +64,21 @@ public sealed class ProcessSDiffEditor : ISDiffEditor {
 			} catch ( Win32Exception exception ) {
 				throw new IOException( $"cannot start editor '{command[0]}': {exception.Message}", exception );
 			}
+			// Keep the exit notification registered while cancellation terminates the editor.
+			var exited = process.WaitForExitAsync( CancellationToken.None );
 			try {
-				await process.WaitForExitAsync( cancellationToken ).ConfigureAwait( false );
+				await exited.WaitAsync( cancellationToken ).ConfigureAwait( false );
 			} catch ( OperationCanceledException ) when ( cancellationToken.IsCancellationRequested ) {
 				try {
-					if ( !process.HasExited ) {
+					if ( !exited.IsCompleted ) {
 						process.Kill( entireProcessTree: true );
-						// Wait for the editor to release its file handles before cleanup.
-						await process.WaitForExitAsync( CancellationToken.None ).ConfigureAwait( false );
+						await exited.ConfigureAwait( false );
 					}
-				} catch ( InvalidOperationException ) {
-					// The editor exited between the state check and termination request.
-				} catch ( Win32Exception ) {
-					// Best-effort termination must not mask cancellation.
-				} catch ( NotSupportedException ) {
-					// Best-effort termination must not mask cancellation.
+				} catch ( Exception exception ) when (
+					exception is InvalidOperationException or Win32Exception or NotSupportedException or AggregateException
+				) {
+					// The editor may have exited or a descendant may have resisted termination.
+					// Preserve cancellation in either case.
 				}
 				throw;
 			}
@@ -96,7 +96,7 @@ public sealed class ProcessSDiffEditor : ISDiffEditor {
 			var document = await ComparisonDocumentReader.ReadAsync( source, cancellationToken ).ConfigureAwait( false );
 			return document.Lines;
 		} finally {
-			CleanUpWorkspace( workspace );
+			await CleanUpWorkspaceAsync( workspace ).ConfigureAwait( false );
 		}
 	}
 
@@ -109,18 +109,38 @@ public sealed class ProcessSDiffEditor : ISDiffEditor {
 		}
 	}
 
-	private static void CleanUpWorkspace( TemporaryWorkspace workspace ) {
+	private static async ValueTask CleanUpWorkspaceAsync( TemporaryWorkspace workspace ) {
 		try {
 			workspace.Dispose();
 			return;
 		} catch ( IOException ) {
-			// Editors can leave backups and swap files that the workspace did not create.
+			// Disposal runs once. The editor may have left backups, swap files or open handles.
 		}
-		try {
-			Directory.Delete( workspace.RootPath, recursive: true );
-		} catch ( Exception exception ) when ( Command.IsOperationalException( exception ) ) {
-			// Best-effort cleanup must not mask the editor result or cancellation.
+		const int initialDelayMilliseconds = 10;
+		const int maximumRetries = 6;
+		for ( var retry = 0; ; retry++ ) {
+			try {
+				Directory.Delete( workspace.RootPath, recursive: true );
+			} catch ( Exception exception ) when ( Command.IsOperationalException( exception ) ) {
+				if ( !IsRetryableDeleteError( exception ) ) {
+					return;
+				}
+			}
+			// Windows can also report success while deletion is still pending on an open handle.
+			if ( !OperatingSystem.IsWindows() || retry == maximumRetries || !Directory.Exists( workspace.RootPath ) ) {
+				return;
+			}
+			await Task.Delay( initialDelayMilliseconds << retry, CancellationToken.None ).ConfigureAwait( false );
 		}
+	}
+
+	private static bool IsRetryableDeleteError( Exception exception ) {
+		const int accessDenied = 5;
+		const int sharingViolation = 32;
+		const int lockViolation = 33;
+		const int directoryNotEmpty = 145;
+		return exception is IOException or UnauthorizedAccessException
+			&& ( exception.HResult & 0xFFFF ) is accessDenied or sharingViolation or lockViolation or directoryNotEmpty;
 	}
 
 	private static async Task WriteLinesAsync(
