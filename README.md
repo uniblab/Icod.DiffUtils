@@ -18,15 +18,50 @@ while general command-line and platform infrastructure is supplied by
 The goal is practical GNU Diffutils compatibility without shelling out to the
 host operating system's native Diffutils installation.
 
+## Install and run
+
+With the .NET 10 SDK installed, run these commands to install the tool and
+compare two files in unified format.
+
+```sh
+dotnet tool install --global Icod.DiffUtils
+diffutil --version
+diffutil diff -u before.txt after.txt
+```
+
+For an existing global installation, run `dotnet tool update --global Icod.DiffUtils`.
+The `diff` command returns 0 for equal files, 1 for differences and 2 for trouble.
+To run the individual commands with just the .NET 10 runtime, follow the
+[standalone installation instructions](https://github.com/uniblab/Icod.DiffUtils/blob/main/README.md#traditional-executables)
+below.
+
+Use `diffutil cmp` for byte-for-byte verification. The line-oriented commands
+expect UTF-8 text. With malformed UTF-8, distinct byte sequences can decode to
+the same replacement character and compare equal. Merging such files can
+change their bytes. For inputs containing a NUL byte, `sdiff -o` can replace
+the destination with an empty file without prompting. See the
+[merge output rules](https://github.com/uniblab/Icod.DiffUtils/blob/main/sdiff/README.md#merge-output).
+
+## What's new in 1.0.5
+
+- An unchanged line between two edits now keeps the edits separate. This
+  restores independent choices in `sdiff` and avoids false conflicts in `diff3`.
+- Recursive `diff` reports directory loops and continues comparing later entries.
+  `-S` applies only at the top level, and `-X -` reads exclusions from standard input.
+- `diff -y` and `sdiff` align wide characters, combining marks and tabs using
+  the same display widths.
+- `sdiff` gives each editor session a private workspace and cleans up after the
+  editor exits. Quitting a merge leaves the existing output file intact.
+
 ## Included commands
 
 | Command | Purpose |
 |---|---|
-| [`cmp`](cmp/README.md) | Compare two files byte by byte. |
-| [`diff`](diff/README.md) | Compare files or directories line by line and emit GNU-style difference formats. |
-| [`diff3`](diff3/README.md) | Compare three files and report, script, or merge three-way changes. |
-| [`sdiff`](sdiff/README.md) | Display side-by-side differences and optionally perform an interactive merge. |
-| [`diffutil`](diffutil/README.md) | Route `cmp`, `diff`, `diff3`, or `sdiff` through one installable .NET tool command. |
+| [`cmp`](https://github.com/uniblab/Icod.DiffUtils/blob/main/cmp/README.md) | Compare two files byte by byte. |
+| [`diff`](https://github.com/uniblab/Icod.DiffUtils/blob/main/diff/README.md) | Compare files or directories line by line and emit GNU-style difference formats. |
+| [`diff3`](https://github.com/uniblab/Icod.DiffUtils/blob/main/diff3/README.md) | Compare three files and report, script, or merge three-way changes. |
+| [`sdiff`](https://github.com/uniblab/Icod.DiffUtils/blob/main/sdiff/README.md) | Display side-by-side differences and optionally perform an interactive merge. |
+| [`diffutil`](https://github.com/uniblab/Icod.DiffUtils/blob/main/diffutil/README.md) | Route `cmp`, `diff`, `diff3`, or `sdiff` through one installable .NET tool command. |
 
 Each executable directory contains a dedicated man-page-style `README.md`
 describing its implemented command-line profile, exit statuses, platform
@@ -34,7 +69,7 @@ behavior, and relevant compatibility notes.
 
 ## Icod.DiffUtils.Shared
 
-[`Icod.DiffUtils.Shared`](Icod.DiffUtils.Shared/README.md) is the suite-specific
+[`Icod.DiffUtils.Shared`](https://github.com/uniblab/Icod.DiffUtils/blob/main/Icod.DiffUtils.Shared/README.md) is the suite-specific
 class library used by the Diffutils commands.
 
 It contains behavior genuinely shared by two or more tools, including:
@@ -58,8 +93,8 @@ and diagnostics. The four comparison commands also use its option parser and
 input streams. For directory comparisons, `diff` uses the framework's pathname
 matcher for `-x` and `-X`. For example, `diff -r -x 'item[0-9].tmp' old new`
 skips matching names at every depth. Use `-X -` to read one pattern per line
-from standard input. See the [exclusion options](diff/README.md#comparison-and-directory-selection)
-and [framework reuse audit](doc/CommandFramework-3.0.0-audit.md) for details.
+from standard input. See the [exclusion options](https://github.com/uniblab/Icod.DiffUtils/blob/main/diff/README.md#comparison-and-directory-selection)
+and [framework reuse audit](https://github.com/uniblab/Icod.DiffUtils/blob/main/doc/CommandFramework-3.0.0-audit.md) for details.
 
 For recursive comparisons, `diff` uses CommandFramework to enumerate each
 directory and identify the targets of followed links. If both sides lead
@@ -114,7 +149,7 @@ in-process three-way merge engine.
 
 `sdiff` displays differences side by side and lets you select or edit each
 region. With `-o FILE`, it stages the merge beside `FILE` and publishes the
-completed result in one step. See [merge output](sdiff/README.md#merge-output)
+completed result in one step. See [merge output](https://github.com/uniblab/Icod.DiffUtils/blob/main/sdiff/README.md#merge-output)
 for permissions, link handling and failure behavior.
 
 See each command's own README for its exact implemented option set.
@@ -145,18 +180,54 @@ dependent single-file archives containing all five executable entry points
 (`cmp`, `diff`, `diff3`, `sdiff`, and `diffutil`) plus the repository `LICENSE`
 and `README.md`.
 
-Automated release archives are built for:
+Install the .NET 10 runtime for your architecture. From the same
+[GitHub release](https://github.com/uniblab/Icod.DiffUtils/releases), download
+`SHA256SUMS.txt` and the ZIP for your system into an empty directory.
 
-```text
-win-x64
-win-arm64
-linux-x64
-linux-arm64
-osx-x64
-osx-arm64
+| System | x64 | ARM64 |
+|---|---|---|
+| Windows | `win-x64` | `win-arm64` |
+| Linux | `linux-x64` | `linux-arm64` |
+| macOS | `osx-x64` | `osx-arm64` |
+
+Run the appropriate example in that directory, adjusting the version and
+platform in `dir` to match the ZIP. Each example checks just the selected
+archive before extracting it. Stop if the checksum is missing or fails.
+
+**Windows x64 (PowerShell)**
+
+```powershell
+$dir = 'Icod.DiffUtils-1.0.5-win-x64'
+$zip = "$dir.zip"
+$hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+if ((Get-Content -LiteralPath .\SHA256SUMS.txt -ErrorAction Stop) -notcontains "$hash  $zip") {
+    throw "Missing or incorrect checksum for $zip"
+}
+Expand-Archive -LiteralPath $zip -DestinationPath . -ErrorAction Stop
+& ".\$dir\diffutil.exe" --version
 ```
 
-The archives require a .NET 10 runtime.
+**Linux x64**
+
+```sh
+dir=Icod.DiffUtils-1.0.5-linux-x64
+awk -v zip="$dir.zip" '$2 == zip' SHA256SUMS.txt | sha256sum -c - &&
+    unzip "$dir.zip" && "./$dir/diffutil" --version
+```
+
+**macOS on Apple silicon**
+
+```sh
+dir=Icod.DiffUtils-1.0.5-osx-arm64
+awk -v zip="$dir.zip" '$2 == zip' SHA256SUMS.txt | shasum -a 256 -c - &&
+    unzip "$dir.zip" && "./$dir/diffutil" --version
+```
+
+Keep the extracted directory. From inside it, use `.\diff.exe` in PowerShell
+or `./diff` in a Unix shell to select the downloaded executable even if your
+shell already provides a command named `diff`.
+
+### Publishing a release
 
 A `v<semver>` tag on a commit contained in `main` starts the Release publication
 workflow. The tag version must match the package version derived from
@@ -166,12 +237,13 @@ publishes packages to NuGet.org and GitHub Packages, writes SHA-256 checksums,
 and creates the GitHub Release only after all applicable publication and archive
 jobs succeed.
 
-See [`packaging/README.md`](packaging/README.md) for distribution verification
+See [`packaging/README.md`](https://github.com/uniblab/Icod.DiffUtils/blob/main/packaging/README.md) for distribution verification
 and release instructions.
 
 ## Building
 
-The repository requires a .NET 10 SDK.
+The repository requires a .NET 10 SDK. The build wrappers also require
+Windows PowerShell (`powershell`) on Windows or PowerShell (`pwsh`) on Unix.
 
 On Windows:
 
@@ -204,10 +276,9 @@ The solution defines `Debug`, `Staging`, and `Release` configurations.
 ## Versioning
 
 Repository versioning is centralized in the root
-[`Directory.Build.props`](Directory.Build.props). `VersionPrefix` is the single
-authoritative release-version literal; `Version`, `PackageVersion`,
-`AssemblyVersion`, and `FileVersion` are derived from it for all production
-projects. Both NuGet packages share the same release version.
+[`Directory.Build.props`](https://github.com/uniblab/Icod.DiffUtils/blob/main/Directory.Build.props). `VersionPrefix` is the single
+source for `Version`, `PackageVersion`, `AssemblyVersion` and `FileVersion`
+across all production projects. Both NuGet packages share the same release version.
 
 All five commands report the full release version with `--version`, whether
 run directly or through `diffutil`.
@@ -262,17 +333,17 @@ Every executable, including `diffutil`, has a dedicated `README.md` intended to
 function much like a manual page.
 
 For the reusable comparison and merge architecture, see
-[`Icod.DiffUtils.Shared/README.md`](Icod.DiffUtils.Shared/README.md).
+[`Icod.DiffUtils.Shared/README.md`](https://github.com/uniblab/Icod.DiffUtils/blob/main/Icod.DiffUtils.Shared/README.md).
 
 ## Licensing
 
 The executable tools in this repository use the repository
-[`LICENSE`](LICENSE), with command-specific licensing notices included alongside
+[`LICENSE`](https://github.com/uniblab/Icod.DiffUtils/blob/main/LICENSE), with command-specific licensing notices included alongside
 the individual tools.
 
 `Icod.DiffUtils.Shared` has its own licensing terms and declares
 `LGPL-3.0-or-later`; see
-[`Icod.DiffUtils.Shared/LICENSE`](Icod.DiffUtils.Shared/LICENSE) for the
+[`Icod.DiffUtils.Shared/LICENSE`](https://github.com/uniblab/Icod.DiffUtils/blob/main/Icod.DiffUtils.Shared/LICENSE) for the
 complete license applicable to the reusable library.
 
 ## Upstream inspiration and authorship

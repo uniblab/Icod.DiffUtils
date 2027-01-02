@@ -214,6 +214,55 @@ components on Windows. Use ascending ranges such as `[0-9]`. CommandFramework
     Display version information and exit.
 ```
 
+## EXAMPLES
+
+### Ignore build numbers and label configuration changes
+
+`-I` and `-F` match line contents using GNU basic regular expressions (BREs).
+`-x` and `-X` match file and directory names using shell patterns. For example,
+`-x '*.ini'` skips entire files during directory comparison. To keep those files
+and ignore only a generated line, use `-I`.
+
+In a POSIX shell, create two files that differ only in a two-digit build number.
+
+```sh
+printf '# build 41\n[server]\nport=80\n' > before.ini
+printf '# build 42\n[server]\nport=80\n' > after.ini
+diffutil diff -I '^# build [0-9]\{2\}$' before.ini after.ini
+```
+
+The anchors require a whole-line match and `\{2\}` repeats the digit range
+exactly twice. Both the removed line and the added line match, so `diff`
+prints nothing and returns 0. With `-I`, every changed line in a block must
+match at least one supplied expression. An adjacent edit to a setting in
+the same block would keep the whole block visible.
+
+Now change the port as well. The unchanged section heading separates the
+two edits.
+
+```sh
+printf '# build 42\n[server]\nport=81\n' > after.ini
+diffutil diff -U0 -I '^# build [0-9]\{2\}$' -F '^\[' before.ini after.ini
+```
+
+`-U0` requests unified output with zero context lines. `-F` searches backward
+in the old file for the nearest line before the hunk that begins with a literal
+`[`. It adds that heading to the hunk header. After the file headers, the
+output is the following hunk, and the command returns 1.
+
+```text
+@@ -3 +3 @@ [server]
+-port=80
++port=81
+```
+
+### Check exact file contents
+
+Use `diffutil cmp` for byte equality. `diff -q` still applies text comparison
+rules. In particular, different malformed UTF-8 byte sequences can decode
+to the same replacement character and compare equal. `-a` forces text handling
+even for files containing a NUL byte.
+
 ## EXIT STATUS
 
 ```text

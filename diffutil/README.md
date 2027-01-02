@@ -54,11 +54,19 @@ An omitted or unknown command is a usage error and returns status 2.
 
 ## EXIT STATUS
 
-For a valid command selection, `diffutil` returns the selected command's exit
-status unchanged. This is important for scripts that use the traditional
-Diffutils conventions, including status 0 for equality/success, status 1 where
-the selected comparison command uses it to report differences, and status 2 for
-trouble or invalid usage.
+`diffutil` returns the selected command's status unchanged. In a script,
+interpret it according to the command and output mode.
+
+| Command | Status 0 | Status 1 |
+|---|---|---|
+| `cmp`, `diff` | Equal under the selected comparison rules | Differences found |
+| `sdiff` | Inputs compare equal | Inputs differ, even after a successful interactive merge |
+| `diff3` | Report completed or no conflict markers emitted | A merge or `ed` script marked a conflict |
+
+Status 2 indicates trouble, including `q` at an `sdiff` prompt. Cancellation
+returns 130. See the [`diff3` mode table](https://github.com/uniblab/Icod.DiffUtils/blob/main/diff3/README.md#exit-status)
+and the [`sdiff` merge example](https://github.com/uniblab/Icod.DiffUtils/blob/main/sdiff/README.md#merge-two-changes)
+for worked examples.
 
 The router itself returns 0 for its own `--help` and `--version` operations and
 2 when the command selector is missing or unknown.

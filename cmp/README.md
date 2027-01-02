@@ -48,6 +48,36 @@ If `FILE2` is omitted or is `-`, the second input is standard input. Counts acce
 
 `SKIP` and `LIMIT` may use a `0x` hexadecimal prefix, a leading-zero octal form, or decimal notation. Supported multipliers include forms such as `kB`, `K`, `KiB`, `MB`, `M`, and `MiB`, with the corresponding larger GNU suffixes.
 
+## EXAMPLES
+
+Use `cmp` when every byte matters, including NULs, line endings and bytes
+outside UTF-8. These POSIX shell examples use the installed `diffutil` tool.
+For the standalone executable, replace `diffutil cmp` with `./cmp`.
+
+Create two files with different headers and compare their first three
+payload bytes.
+
+```sh
+printf 'HEADabcX' > first.bin
+printf 'v1abcY' > second.bin
+diffutil cmp -i 4:2 -n 3 first.bin second.bin
+```
+
+The skips consume `HEAD` and `v1`. The next three bytes are `abc` in both
+files, so the command prints nothing and returns 0. The limit is a maximum.
+If both inputs end together before the limit, the comparison still succeeds.
+
+```sh
+diffutil cmp -i 4:2 -n 4 first.bin second.bin
+diffutil cmp -l first.bin second.bin 4 2
+```
+
+Both commands return 1. The first reports `char 4, line 1` because byte
+positions start at 1 after the skips. The second uses positional skips
+and lists all differences as `position  left-value  right-value`. Here it
+prints `4 130 131`, the decimal position followed by the octal values for
+`X` and `Y`. Use `-s` in a script when only the exit status matters.
+
 ## EXIT STATUS
 
 ```text

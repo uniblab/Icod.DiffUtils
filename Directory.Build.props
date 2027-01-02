@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project>
 	<PropertyGroup>
-		<VersionPrefix>1.0.4</VersionPrefix>
+		<VersionPrefix>1.0.5</VersionPrefix>
 		<Version>$(VersionPrefix)</Version>
 		<PackageVersion>$(Version)</PackageVersion>
 		<AssemblyVersion>$(VersionPrefix).0</AssemblyVersion>

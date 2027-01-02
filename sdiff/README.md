@@ -89,13 +89,87 @@ when you select a line for the merge.
 
 ## INTERACTIVE MERGE
 
-With `--output=FILE`, type `l` or `r` to select the left or right side of each difference. Use `eb` to edit both sides together or `q` to abandon the merge.
+With `-o FILE`, enter a command at each `%` prompt and press Enter. The
+prompt covers one group of changed lines. Common lines go into the output
+automatically, even when hidden on screen.
 
-The edit commands (`e`, `el`, `er`, `e1`, `e2`, `eb` and `ed`) run `EDITOR`, defaulting to `ed`. Each edit uses a private directory under the system temporary directory. On Unix, the directory and initial file request permissions `0700` and `0600` respectively. The editor can save in place or replace the file by renaming it. After each edit, `sdiff` attempts to remove the directory and any backups the editor left inside it, including on failure or cancellation.
+| Command | Action |
+|---|---|
+| `l` or `1` | Take the left side. |
+| `r` or `2` | Take the right side. |
+| `s` | Hide subsequent common lines and prompt again for this group. |
+| `v` | Resume showing common lines unless `-s` was supplied at startup. Prompt again. |
+| `e` | Start the editor with an empty file and write a replacement. |
+| `el` or `e1` | Edit the left side. |
+| `er` or `e2` | Edit the right side. |
+| `eb` | Edit the left side followed by the right side. |
+| `ed` | Edit both sides with file names and line ranges. Remove the headers unless you want to keep them. |
+| `q` | Quit without publishing the merge. |
+
+Enter `?` to display the command list and repeat the prompt.
+
+### Select an editor
+
+Set `EDITOR` to an installed editor that waits until you finish saving the
+file. For example, use `export EDITOR=vi` in a POSIX shell or
+`$env:EDITOR = 'vim.exe'` in PowerShell if that editor is installed. If
+`EDITOR` is empty or unset, `sdiff` runs `ed`.
+
+`sdiff` starts the executable directly, passes any arguments in `EDITOR`
+and appends the temporary file name. Quote paths containing spaces inside
+the value of `EDITOR`. For a graphical editor, include its wait option if
+needed. When the process exits successfully, `sdiff` reads the saved text.
+A nonzero editor exit aborts the merge.
+
+Each edit uses a private directory under the system temporary directory.
+On Unix, the directory and initial file request permissions `0700` and `0600`
+respectively. The editor can save in place or replace the file by renaming it.
+After each edit, `sdiff` attempts to remove the directory and any backups the
+editor left inside it, including on failure or cancellation.
+
+### Merge two changes
+
+In a POSIX shell, create two files with an unchanged line between two edits.
+
+```sh
+printf 'old\nkeep\nlast\n' > left.txt
+printf 'new\nkeep\nend\n' > right.txt
+diffutil sdiff -t -w 25 -o merged.txt left.txt right.txt
+```
+
+Choose `l` at the first prompt and `r` at the second. The session looks like this.
+
+```text
+old         | new
+%l
+keep          keep
+last        | end
+%r
+```
+
+`merged.txt` now contains three lines.
+
+```text
+old
+keep
+end
+```
+
+The completed merge returns **1** because the inputs differ. Repeat the
+command and enter `q` at either prompt to leave this result intact and
+return **2**.
 
 ## MERGE OUTPUT
 
-`sdiff -o FILE left right` writes to a temporary file in the destination directory. Only a completed merge replaces `FILE`. Quit, end of input, editor failure, cancellation or a write error abandons the staged file. For binary inputs, `sdiff` publishes an empty file without prompting and still reports whether the inputs differ. Use `-a` to force text handling.
+`sdiff -o FILE left right` writes to a temporary file in the destination
+directory. Only a completed merge replaces `FILE`. Quit, end of input,
+editor failure, cancellation or a write error abandons the staged file.
+
+**Check the inputs before choosing a destination.** If either file contains
+a NUL byte, `sdiff -o` publishes an empty file without prompting, even when
+the inputs are identical. `-a` forces text handling. Text merges expect
+UTF-8 and can replace malformed sequences with the replacement character.
+Use `cmp` for byte comparisons.
 
 If another writer changes the destination while you are merging, `sdiff` checks for a change in existence, file type, available identity, size, modification time or Unix mode before publication. A detected change stops the merge with status 2. This check does not lock the destination.
 
@@ -108,7 +182,7 @@ On Unix, a symbolic link at the output name is replaced, leaving its target alon
 ```text
 0    The compared inputs are equal.
 1    The inputs differ and comparison or merge processing completed.
-2    An invocation, I/O, interactive-merge, or other operational error occurred.
+2    The user quit, input ended at a prompt, or an operational error occurred.
 130  The operation was cancelled.
 ```
 

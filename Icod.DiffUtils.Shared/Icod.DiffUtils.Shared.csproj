@@ -64,7 +64,13 @@
 		<WarningsNotAsErrors>CS1591</WarningsNotAsErrors>
 	</PropertyGroup>
 	<PropertyGroup>
-		<PackageReleaseNotes>Requires Icod.CommandFramework 3.0.0. The shared comparison API is unchanged.</PackageReleaseNotes>
+		<Description>Managed .NET library for line comparisons, Myers edit scripts, context hunks, three-way merges and side-by-side text layout.</Description>
+		<PackageReleaseNotes>Fixes Myers edit scripts that combined changes separated by an unchanged line. Side-by-side layout now accounts for Unicode display widths, tab stops and cursor movement. Requires Icod.CommandFramework 3.0.0. The public API is unchanged.</PackageReleaseNotes>
+		<PackageProjectUrl>https://github.com/uniblab/Icod.DiffUtils</PackageProjectUrl>
+		<RepositoryType>git</RepositoryType>
+		<RepositoryUrl>https://github.com/uniblab/Icod.DiffUtils</RepositoryUrl>
+		<PublishRepositoryUrl>true</PublishRepositoryUrl>
+		<PackageTags>comparison;diff;diff3;diffutils;file-comparison;gnu-diffutils;icod;merge;myers;sdiff;text-comparison;three-way-merge;unified-diff</PackageTags>
 		<Authors>Timothy J. Bruce</Authors>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
 		<PackageLicenseExpression>LGPL-3.0-or-later</PackageLicenseExpression>
