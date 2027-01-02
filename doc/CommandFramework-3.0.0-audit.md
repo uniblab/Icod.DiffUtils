@@ -45,7 +45,11 @@ The [single-file design](../sdiff/src/README.md#merge-output) avoids a full roll
 
 ### 5. Reuse filesystem observations during paired traversal
 
-Use `IReadOnlyFileSystemProvider.ObserveAsync` and `EnumerateDirectoryAsync` for entry kinds, link targets and cancellation. In a Linux probe, following a directory link yielded the target's identity and observing it without following yielded the link. Track active ancestor identities per side, including a policy for unavailable identities. Keep paired ordering, duplicate-name diagnostics, absent-file handling and status aggregation in `diff`.
+**Resolved after the audit.** [DiffCoordinator](../diff/src/DiffCoordinator.cs) uses CommandFramework's [read-only provider](https://github.com/uniblab/Icod.CommandFramework/blob/v3.0.0/src/FileSystem/Traversal/IReadOnlyFileSystemProvider.cs) for entry kinds, link targets, directory identities and cancellable one-level enumeration. CommandFramework metadata supplies file sizes for type differences and modification times for headers. DiffUtils owns pairing, ordering, exclusions, absent-file rules and status aggregation.
+
+On Linux, with `loop -> .` in both trees and a later difference in `z`, the previous `diff -rq` hit the host link limit and missed `z`. It now diagnoses the first recursive pair, reports the difference in `z` and returns 2. A single repeating side may still be compared with a new directory. Recursive comparison reports trouble if a present directory lacks a stable identity. [Provider tests](../tests/Diff.Tests/src/DirectoryTraversalTests.cs) cover those cases independently of the host filesystem. [Command tests](../tests/Diff.Tests/src/CommandTests.cs) exercise real links and metadata.
+
+`Icod.Path` 1.1.0 already shipped through CommandFramework. The command now references it directly to distinguish unresolved link cycles from missing targets when the system provider reports a lookup failure. See [paired traversal](../diff/src/README.md#paired-directory-traversal) for the division of responsibilities.
 
 ## Responsibilities to keep
 

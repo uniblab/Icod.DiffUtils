@@ -360,6 +360,214 @@ public sealed class CommandTests {
 		Assert.Contains( "> new", result.Output, StringComparison.Ordinal );
 	}
 
+	/// <summary>A loop stops that descent, preserves trouble and leaves later siblings eligible.</summary>
+	[Theory]
+	[InlineData( "." )]
+	[InlineData( ".." )]
+	public async Task RecursiveLoopKeepsComparingSiblings( string target ) {
+		using var fixture = new FileFixture();
+		var left = fixture.Directory( "left" );
+		var right = fixture.Directory( "right" );
+		var first = fixture.Directory( System.IO.Path.Combine( "left", "nested" ) );
+		var second = fixture.Directory( System.IO.Path.Combine( "right", "nested" ) );
+		var loop = System.IO.Path.Combine( first, "back" );
+		if ( !TryCreateDirectoryLink( loop, target ) || !TryCreateDirectoryLink( System.IO.Path.Combine( second, "back" ), target ) ) {
+			return;
+		}
+		var innerLeft = fixture.Write( System.IO.Path.Combine( first, "y" ), "old\n" );
+		var innerRight = fixture.Write( System.IO.Path.Combine( second, "y" ), "new\n" );
+		var outerLeft = fixture.Write( System.IO.Path.Combine( left, "z" ), "old\n" );
+		var outerRight = fixture.Write( System.IO.Path.Combine( right, "z" ), "new\n" );
+
+		var result = await RunAsync( "-rq", left, right );
+
+		Assert.Equal( 2, result.Status );
+		Assert.Equal( $"diff: {loop}: recursive directory loop{Nl}", result.Error );
+		Assert.Equal( $"Files {innerLeft} and {innerRight} differ{Nl}Files {outerLeft} and {outerRight} differ{Nl}", result.Output );
+	}
+
+	/// <summary>One side can revisit an ancestor while the other advances to a fresh directory.</summary>
+	[Fact]
+	public async Task OneRepeatingSideStillComparesNewContents() {
+		using var fixture = new FileFixture();
+		var left = fixture.Directory( "left" );
+		var right = fixture.Directory( "right" );
+		var child = fixture.Directory( System.IO.Path.Combine( "right", "child" ) );
+		var alias = System.IO.Path.Combine( left, "child" );
+		if ( !TryCreateDirectoryLink( alias, "." ) ) {
+			return;
+		}
+		fixture.Write( System.IO.Path.Combine( left, "value" ), "old\n" );
+		var other = fixture.Write( System.IO.Path.Combine( child, "value" ), "new\n" );
+		var throughAlias = System.IO.Path.Combine( alias, "value" );
+		var result = await RunAsync( "-rq", left, right );
+
+		Assert.Equal( 1, result.Status );
+		Assert.Empty( result.Error );
+		Assert.Equal( $"Only in {alias}: child{Nl}Files {throughAlias} and {other} differ{Nl}Only in {left}: value{Nl}", result.Output );
+	}
+
+	/// <summary>Absent directories introduce no new identity under either new-file policy.</summary>
+	[Theory]
+	[InlineData( "-N", true )]
+	[InlineData( "-N", false )]
+	[InlineData( "--unidirectional-new-file", true )]
+	public async Task RecursiveLoopWithAbsentPeer( string option, bool missingFirst ) {
+		using var fixture = new FileFixture();
+		var missing = System.IO.Path.Combine( fixture.Root, "missing" );
+		var present = fixture.Directory( "present" );
+		var loop = System.IO.Path.Combine( present, "loop" );
+		if ( !TryCreateDirectoryLink( loop, "." ) ) {
+			return;
+		}
+		var oldPath = missingFirst ? missing : present;
+		var newPath = missingFirst ? present : missing;
+		var result = await RunAsync( "-rq", option, oldPath, newPath );
+
+		Assert.Equal( 2, result.Status );
+		Assert.Equal( $"diff: {loop}: recursive directory loop{Nl}", result.Error );
+		Assert.Empty( result.Output );
+	}
+
+	/// <summary>Paired links are physical leaves under no-dereference and can be pruned before observation.</summary>
+	[Fact]
+	public async Task DirectoryLinksRespectSelectionAndDereferencePolicy() {
+		using var fixture = new FileFixture();
+		var left = fixture.Directory( "left" );
+		var right = fixture.Directory( "right" );
+		var first = System.IO.Path.Combine( left, "back" );
+		var second = System.IO.Path.Combine( right, "back" );
+		if ( !TryCreateDirectoryLink( first, "." ) || !TryCreateDirectoryLink( second, "." ) ) {
+			return;
+		}
+		var links = await RunAsync( "-r", "--no-dereference", left, right );
+		var excluded = await RunAsync( "-r", "-x", "back", left, right );
+		var skipped = await RunAsync( "-r", "-S", "z", left, right );
+		var shallow = await RunAsync( left, right );
+		var same = await RunAsync( "-r", left, left );
+		var equal = new CommandResult( 0, string.Empty, string.Empty );
+
+		Assert.Equal( equal, links );
+		Assert.Equal( equal, excluded );
+		Assert.Equal( equal, skipped );
+		Assert.Equal( equal, same );
+		Assert.Equal( new CommandResult( 0, $"Common subdirectories: {first} and {second}{Nl}", string.Empty ), shallow );
+	}
+
+	/// <summary>Multiple sibling links to the same target must each compare their descendants in name order.</summary>
+	[Fact]
+	public async Task DirectoryAliasesAreScopedToTheActiveDescent() {
+		using var fixture = new FileFixture();
+		var left = fixture.Directory( "left" );
+		var right = fixture.Directory( "right" );
+		var first = fixture.Directory( "first" );
+		var second = fixture.Directory( "second" );
+		fixture.Write( System.IO.Path.Combine( first, "value" ), "old\n" );
+		fixture.Write( System.IO.Path.Combine( second, "value" ), "new\n" );
+		foreach ( var name in new[] { "b", "a" } ) {
+			if ( !TryCreateDirectoryLink( System.IO.Path.Combine( left, name ), first )
+				|| !TryCreateDirectoryLink( System.IO.Path.Combine( right, name ), second ) ) {
+				return;
+			}
+		}
+
+		var result = await RunAsync( "-rq", left, right );
+		var expected = new StringBuilder();
+		foreach ( var name in new[] { "a", "b" } ) {
+			var oldFile = System.IO.Path.Combine( left, name, "value" );
+			var newFile = System.IO.Path.Combine( right, name, "value" );
+			expected.AppendLine( $"Files {oldFile} and {newFile} differ" );
+		}
+		Assert.Equal( new CommandResult( 1, expected.ToString(), string.Empty ), result );
+		var physical = await RunAsync( "-rq", "--no-dereference", left, right );
+		Assert.Equal( 1, physical.Status );
+		Assert.Contains( "Symbolic links ", physical.Output, StringComparison.Ordinal );
+		Assert.Empty( physical.Error );
+	}
+
+	/// <summary>A link chain that never resolves is trouble even when a missing operand would be empty.</summary>
+	[Fact]
+	public async Task NewFileDoesNotSubstituteForALinkCycle() {
+		using var fixture = new FileFixture();
+		var loop = System.IO.Path.Combine( fixture.Root, "loop" );
+		if ( !TryCreateDirectoryLink( loop, "loop" ) ) {
+			return;
+		}
+		var file = fixture.Write( "value", "new\n" );
+		var result = await RunAsync( "-Nq", loop, file );
+		Assert.Equal( 2, result.Status );
+		Assert.Contains( loop, result.Error, StringComparison.Ordinal );
+		Assert.Empty( result.Output );
+	}
+
+	/// <summary>New-file mode can supply empty file contents but cannot synthesize a link target.</summary>
+	[Fact]
+	public async Task PhysicalLinkWithoutPeerIsTrouble() {
+		using var fixture = new FileFixture();
+		var left = fixture.Directory( "left" );
+		var right = fixture.Directory( "right" );
+		if ( !TryCreateDirectoryLink( System.IO.Path.Combine( left, "link" ), "." ) ) {
+			return;
+		}
+		var missing = System.IO.Path.Combine( right, "link" );
+		var result = await RunAsync( "-rqN", "--no-dereference", left, right );
+		Assert.Equal( 2, result.Status );
+		Assert.Equal( $"diff: {missing}: No such file or directory{Nl}", result.Error );
+		Assert.Empty( result.Output );
+	}
+
+	/// <summary>Type differences retain labels and describe a physical link without reading its target.</summary>
+	[Theory]
+	[InlineData( "", "regular empty file" )]
+	[InlineData( "content", "regular file" )]
+	public async Task PhysicalLinkAndFileReportKinds( string content, string kind ) {
+		using var fixture = new FileFixture();
+		var left = fixture.Directory( "left" );
+		var right = fixture.Directory( "right" );
+		if ( !TryCreateDirectoryLink( System.IO.Path.Combine( left, "link" ), "." ) ) {
+			return;
+		}
+		fixture.Write( System.IO.Path.Combine( right, "link" ), content );
+		var result = await RunAsync( "-rq", "--no-dereference", "--label=old", "--label=new", left, right );
+		Assert.Equal( 1, result.Status );
+		Assert.Equal( $"File old is a symbolic link while file new is a {kind}{Nl}", result.Output );
+		Assert.Empty( result.Error );
+	}
+
+	private static bool TryCreateDirectoryLink( string path, string target ) {
+		try {
+			Directory.CreateSymbolicLink( path, target );
+			return true;
+		} catch ( UnauthorizedAccessException ) when ( OperatingSystem.IsWindows() ) {
+			// A local Windows account can lack the privilege to create symbolic links.
+			return false;
+		} catch ( IOException exception ) when ( OperatingSystem.IsWindows() && 1314 == ( exception.HResult & 0xffff ) ) {
+			return false;
+		}
+	}
+
+	/// <summary>Recursive context and unified headers use the compared file's modification time in UTC.</summary>
+	[Theory]
+	[InlineData( "-ru", "---", "+++" )]
+	[InlineData( "-rc", "***", "---" )]
+	public async Task RecursiveHeadersUseFileMetadata( string flags, string firstMarker, string secondMarker ) {
+		using var fixture = new FileFixture();
+		var left = fixture.Directory( "left" );
+		var right = fixture.Directory( "right" );
+		var first = fixture.Write( System.IO.Path.Combine( left, "value" ), "old\n" );
+		var second = fixture.Write( System.IO.Path.Combine( right, "value" ), "new\n" );
+		File.SetLastWriteTimeUtc( first, new DateTime( 2024, 5, 6, 7, 8, 10, DateTimeKind.Utc ) );
+		File.SetLastWriteTimeUtc( second, new DateTime( 2024, 5, 6, 7, 8, 12, DateTimeKind.Utc ) );
+		var result = await RunAsync( flags, left, right );
+		Assert.Equal( 1, result.Status );
+		Assert.StartsWith(
+			$"{firstMarker} {first}\t2024-05-06 07:08:10.0000000 +00:00{Nl}{secondMarker} {second}\t2024-05-06 07:08:12.0000000 +00:00{Nl}",
+			result.Output,
+			StringComparison.Ordinal
+		);
+		Assert.Empty( result.Error );
+	}
+
 	/// <summary>Both exclusion sources match whole entry names, including leading periods.</summary>
 	[Theory]
 	[InlineData( "item[0-9].tmp", "item7.tmp", true )]

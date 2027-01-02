@@ -88,9 +88,9 @@ internal sealed class DiffOutputWriter {
 	}
 
 	/// <summary>Writes an identical-files report when requested.</summary>
-	public async Task WriteIdenticalAsync( DiffInput oldInput, DiffInput newInput ) {
+	public async Task WriteIdenticalAsync( string oldName, string newName ) {
 		if ( this.options.ReportIdenticalFiles ) {
-			await this.WriteLineAsync( $"Files {oldInput.HeaderName} and {newInput.HeaderName} are identical" ).ConfigureAwait( false );
+			await this.WriteLineAsync( $"Files {oldName} and {newName} are identical" ).ConfigureAwait( false );
 		}
 	}
 
