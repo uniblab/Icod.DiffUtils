@@ -107,6 +107,20 @@ public sealed class CommandTests {
 	}
 
 
+	/// <summary>Display widths drive clipping, tab stops and gutter alignment without changing the merge.</summary>
+	[Fact]
+	public async Task WideTextAlignsWithoutTruncatingMergeOutput() {
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", "⌚\tx\nabcdef⌚x\n" );
+		var right = fixture.Write( "right", "ab\ncd\n" );
+		var merged = fixture.PathFor( "merged" );
+		var result = await RunWithInputAsync( "l\n", "-o", merged, "-t", "--tabsize=4", "-w", "17", left, right );
+		Assert.Equal( 1, result.Status );
+		Assert.Equal( $"⌚  x   | ab{Nl}abcdef  | cd{Nl}%", result.Output );
+		Assert.Equal( $"⌚\tx{Nl}abcdef⌚x{Nl}", File.ReadAllText( merged ) );
+		Assert.Empty( result.Error );
+	}
+
 	/// <summary>Default output uses tab stops to align the right column like GNU <c>sdiff</c>.</summary>
 	[Fact]
 	public async Task DefaultLayoutUsesOutputTabs() {

@@ -21,8 +21,8 @@
 
 namespace Icod.DiffUtils.Shared.Layout;
 
-using System.Globalization;
 using System.Text;
+using Icod.CommandFramework.Text;
 using Icod.DiffUtils.Shared.Edits;
 
 /// <summary>Builds reusable side-by-side rows and display-column constrained text.</summary>
@@ -109,25 +109,17 @@ public static class SideBySideLayout {
 		bool expandTabs
 	) {
 		var geometry = CalculateGeometry( width, tabSize, expandTabs );
-		var leftText = FitText( left ?? string.Empty, geometry.HalfWidth, tabSize, expandTabs );
-		var rightText = FitText( right ?? string.Empty, geometry.HalfWidth, tabSize, expandTabs );
-		var builder = new StringBuilder( Math.Max( 16, leftText.Length + rightText.Length + 3 ) );
-		builder.Append( leftText );
-		var column = MeasureDisplayWidth( leftText, tabSize );
-		if ( ' ' == marker ) {
-			if ( null != right ) {
-				AppendPadding( builder, ref column, geometry.Column2Offset, tabSize, expandTabs );
-				builder.Append( rightText );
-			}
-			return builder.ToString();
+		var stops = GetTabStops( tabSize );
+		var builder = new StringBuilder();
+		var column = AppendField( builder, left, geometry.HalfWidth, stops, expandTabs, 0 );
+		if ( ' ' != marker ) {
+			AppendPadding( builder, column, geometry.SeparatorColumn, stops, expandTabs );
+			builder.Append( marker );
+			column = geometry.SeparatorColumn + 1;
 		}
-
-		AppendPadding( builder, ref column, geometry.SeparatorColumn, tabSize, expandTabs );
-		builder.Append( marker );
-		column++;
-		if ( null != right ) {
-			AppendPadding( builder, ref column, geometry.Column2Offset, tabSize, expandTabs );
-			builder.Append( rightText );
+		if ( !string.IsNullOrEmpty( right ) ) {
+			AppendPadding( builder, column, geometry.Column2Offset, stops, expandTabs );
+			AppendField( builder, right, geometry.HalfWidth, stops, expandTabs, geometry.Column2Offset );
 		}
 		return builder.ToString();
 	}
@@ -143,40 +135,7 @@ public static class SideBySideLayout {
 		ArgumentOutOfRangeException.ThrowIfNegative( width );
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero( tabSize );
 		var builder = new StringBuilder( Math.Min( value.Length, width ) );
-		long column = 0;
-		foreach ( var rune in value.EnumerateRunes() ) {
-			if ( '\t' == rune.Value ) {
-				var count = (long)tabSize - ( column % tabSize );
-				if ( expandTabs ) {
-					count = Math.Min( count, Math.Max( 0L, width - column ) );
-					builder.Append( ' ', checked( (int)count ) );
-				} else if ( column + count < width ) {
-					builder.Append( '\t' );
-				}
-				column += count;
-				continue;
-			}
-			if ( '\b' == rune.Value ) {
-				if ( column <= width ) {
-					builder.Append( '\b' );
-				}
-				column = Math.Max( 0L, column - 1L );
-				continue;
-			}
-			var runeWidth = GetRuneWidth( rune );
-			if ( 0 == runeWidth ) {
-				if ( column <= width ) {
-					builder.Append( rune.ToString() );
-				}
-				continue;
-			}
-			if ( width < column + runeWidth ) {
-				column += runeWidth;
-				continue;
-			}
-			builder.Append( rune.ToString() );
-			column += runeWidth;
-		}
+		AppendField( builder, value, width, GetTabStops( tabSize ), expandTabs, 0 );
 		return builder.ToString();
 	}
 
@@ -187,20 +146,12 @@ public static class SideBySideLayout {
 	public static int MeasureDisplayWidth( string value, int tabSize ) {
 		ArgumentNullException.ThrowIfNull( value );
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero( tabSize );
-		long column = 0;
+		var stops = GetTabStops( tabSize );
+		var state = new DisplayColumnState();
 		foreach ( var rune in value.EnumerateRunes() ) {
-			if ( '\t' == rune.Value ) {
-				column += (long)tabSize - ( column % tabSize );
-			} else if ( '\b' == rune.Value ) {
-				column = Math.Max( 0L, column - 1L );
-			} else {
-				column += GetRuneWidth( rune );
-			}
-			if ( int.MaxValue <= column ) {
-				return int.MaxValue;
-			}
+			Advance( state, rune, stops );
 		}
-		return (int)column;
+		return (int)Math.Min( state.Column, int.MaxValue );
 	}
 
 	/// <summary>Pads text with spaces until it occupies the requested display width.</summary>
@@ -233,53 +184,102 @@ public static class SideBySideLayout {
 		if ( toColumn <= fromColumn ) {
 			return string.Empty;
 		}
-		var builder = new StringBuilder( toColumn - fromColumn );
-		AppendPadding( builder, ref fromColumn, toColumn, tabSize, expandTabs );
+		var builder = new StringBuilder();
+		AppendPadding( builder, fromColumn, toColumn, GetTabStops( tabSize ), expandTabs );
 		return builder.ToString();
+	}
+
+	private static TabStopSet GetTabStops( int tabSize ) =>
+		8 == tabSize ? TabStopSet.Default : TabStopSet.Every( (ulong)tabSize );
+
+	private static void Advance( DisplayColumnState state, Rune rune, TabStopSet stops ) {
+		switch ( rune.Value ) {
+			case '\t':
+				state.TryAdvanceToNextTabStop( stops );
+				break;
+			case '\b':
+				state.Backspace();
+				break;
+			case '\r':
+				state.CarriageReturn();
+				break;
+			default:
+				// Keep nonprinting controls in the output without moving the cursor.
+				state.Advance( Math.Max( 0, UnicodeDisplayWidthProvider.Instance.GetWidth( rune ) ) );
+				break;
+		}
+	}
+
+	private static int AppendField(
+		StringBuilder builder,
+		string? value,
+		int width,
+		TabStopSet stops,
+		bool expandTabs,
+		int offset
+	) {
+		if ( string.IsNullOrEmpty( value ) ) {
+			return 0;
+		}
+		// Track clipped text too. A later backspace or carriage return can bring it back into the field.
+		var state = new DisplayColumnState();
+		var limit = (ulong)width;
+		var canReturn = value.AsSpan().ContainsAny( '\b', '\r' );
+		var printed = 0;
+		Span<char> buffer = stackalloc char[2];
+		foreach ( var rune in value.EnumerateRunes() ) {
+			var before = state.Column;
+			Advance( state, rune, stops );
+			if ( '\t' == rune.Value ) {
+				if ( expandTabs && before < limit ) {
+					var count = (int)( Math.Min( state.Column, limit ) - before );
+					builder.Append( ' ', count );
+					printed += count;
+				} else if ( !expandTabs && state.Column < limit ) {
+					builder.Append( '\t' );
+					printed = (int)state.Column;
+				}
+			} else if ( '\r' == rune.Value ) {
+				builder.Append( '\r' );
+				AppendPadding( builder, 0, offset, stops, expandTabs );
+				printed = 0;
+			} else if ( '\b' == rune.Value ) {
+				if ( 0 < before && before <= limit ) {
+					// A clipped tab or wide scalar can leave the cursor short of the input column.
+					var target = (int)state.Column;
+					if ( target < printed ) {
+						builder.Append( '\b' );
+					} else {
+						builder.Append( ' ', target - printed );
+					}
+					printed = target;
+				}
+			} else if ( state.Column <= limit ) {
+				builder.Append( buffer[..rune.EncodeToUtf16( buffer )] );
+				printed += (int)( state.Column - before );
+			}
+			if ( state.Column > limit && !canReturn ) {
+				break;
+			}
+		}
+		return printed;
 	}
 
 	private static void AppendPadding(
 		StringBuilder builder,
-		ref int column,
+		int column,
 		int targetColumn,
-		int tabSize,
+		TabStopSet stops,
 		bool expandTabs
 	) {
 		if ( !expandTabs ) {
-			var nextTabStop = (long)column + tabSize - ( column % tabSize );
-			while ( nextTabStop <= targetColumn ) {
+			while ( stops.GetNextStop( (ulong)column ) is { } next && next <= (ulong)targetColumn ) {
 				builder.Append( '\t' );
-				column = checked( (int)nextTabStop );
-				nextTabStop += tabSize;
+				column = (int)next;
 			}
 		}
 		if ( column < targetColumn ) {
 			builder.Append( ' ', targetColumn - column );
-			column = targetColumn;
 		}
-	}
-
-	private static int GetRuneWidth( Rune rune ) {
-		var category = Rune.GetUnicodeCategory( rune );
-		return category is UnicodeCategory.NonSpacingMark
-			or UnicodeCategory.EnclosingMark
-			or UnicodeCategory.Format
-			or UnicodeCategory.Control
-			? 0
-			: IsWide( rune.Value ) ? 2 : 1;
-	}
-
-	private static bool IsWide( int value ) {
-		return value is >= 0x1100 and <= 0x115F
-			or >= 0x2329 and <= 0x232A
-			or >= 0x2E80 and <= 0xA4CF
-			or >= 0xAC00 and <= 0xD7A3
-			or >= 0xF900 and <= 0xFAFF
-			or >= 0xFE10 and <= 0xFE19
-			or >= 0xFE30 and <= 0xFE6F
-			or >= 0xFF00 and <= 0xFF60
-			or >= 0xFFE0 and <= 0xFFE6
-			or >= 0x1F300 and <= 0x1FAFF
-			or >= 0x20000 and <= 0x3FFFD;
 	}
 }

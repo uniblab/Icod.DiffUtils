@@ -61,6 +61,10 @@ skips matching names at every depth. Use `-X -` to read one pattern per line
 from standard input. See the [exclusion options](diff/README.md#comparison-and-directory-selection)
 and [framework reuse audit](doc/CommandFramework-3.0.0-audit.md) for details.
 
+`diff -y` and `sdiff` share CommandFramework's Unicode display widths and tab
+stops. For example, `diff -y -t -W 80 old new` and `sdiff -t -w 80 old new`
+use the same 80-column layout. Display clipping leaves merge input intact.
+
 `diff -I`, `diff -F` and `sdiff -I` use GNU basic regular expressions from
 `Icod.Expressions` 1.0.1. Both projects reference that package directly and
 keep `extern alias Expressions` to isolate the two packages’ overlapping

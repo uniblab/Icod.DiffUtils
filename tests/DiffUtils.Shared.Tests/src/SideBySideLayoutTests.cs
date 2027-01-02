@@ -88,6 +88,50 @@ public sealed class SideBySideLayoutTests {
 		Assert.Equal( 3, SideBySideLayout.MeasureDisplayWidth( value, 8 ) );
 	}
 
+	/// <summary>Field clipping and measurement agree on scalar widths and cursor movements.</summary>
+	[Theory]
+	[InlineData( "⌚x", 1, "", 0 )]
+	[InlineData( "⌚x", 2, "⌚", 2 )]
+	[InlineData( "a\u0301界z", 3, "a\u0301界", 3 )]
+	[InlineData( "A\u1160B", 2, "A\u1160B", 2 )]
+	[InlineData( "x\u0001y", 2, "x\u0001y", 2 )]
+	[InlineData( "\bA\b\bB", 1, "A\bB", 1 )]
+	[InlineData( "abc\rX", 2, "ab\rX", 1 )]
+	[InlineData( "😀\tx", 5, "😀  x", 5 )]
+	[InlineData( "⌚\tx", 3, "⌚ ", 3 )]
+	public void FitsAndMeasuresColumns( string input, int width, string expected, int columns ) {
+		var fitted = SideBySideLayout.FitText( input, width, 4, expandTabs: true );
+		Assert.Equal( expected, fitted );
+		Assert.Equal( columns, SideBySideLayout.MeasureDisplayWidth( fitted, 4 ) );
+	}
+
+	/// <summary>Backspacing into a clipped field moves from the last position actually printed.</summary>
+	[Theory]
+	[InlineData( "abc界\b\bY", "abcY" )]
+	[InlineData( "abc界\b\b\bY", "abc\bY" )]
+	[InlineData( "x\t\bY", "x  Y" )]
+	[InlineData( "x\t\b\bY", "x  \bY" )]
+	public void ReentersClippedField( string value, string expected ) {
+		Assert.Equal( expected, SideBySideLayout.FitText( value, 4, 4, expandTabs: false ) );
+	}
+
+	/// <summary>Only an actual right field needs padding, including after a carriage return.</summary>
+	[Fact]
+	public void RespectsEmptyFieldsAndCarriageReturns() {
+		Assert.Empty( SideBySideLayout.FormatRow( "", ' ', "", 17, 8, true ) );
+		Assert.Equal( "old     |", SideBySideLayout.FormatRow( "old", '|', "", 17, 8, true ) );
+		Assert.Equal( "abc\rde      | xy\r          z", SideBySideLayout.FormatRow( "abc\rde", '|', "xy\rz", 17, 8, true ) );
+	}
+
+	/// <summary>Large tab stops are bounded by the field and public widths saturate at the integer limit.</summary>
+	[Fact]
+	public void LargeTabStopsDoNotOverflow() {
+		Assert.Equal( "a   ", SideBySideLayout.FitText( "a\tb", 4, int.MaxValue, expandTabs: true ) );
+		Assert.Equal( "a", SideBySideLayout.FitText( "a\tb", 4, int.MaxValue, expandTabs: false ) );
+		Assert.Equal( int.MaxValue, SideBySideLayout.MeasureDisplayWidth( "\t\t", int.MaxValue ) );
+		Assert.Equal( "\t", SideBySideLayout.CreatePadding( 0, int.MaxValue, int.MaxValue, false ) );
+	}
+
 	/// <summary>Padding uses tabs only when they land on or before the target column.</summary>
 	[Fact]
 	public void CreatesTabStopPadding() {
