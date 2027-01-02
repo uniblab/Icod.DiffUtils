@@ -61,6 +61,11 @@ skips matching names at every depth. Use `-X -` to read one pattern per line
 from standard input. See the [exclusion options](diff/README.md#comparison-and-directory-selection)
 and [framework reuse audit](doc/CommandFramework-3.0.0-audit.md) for details.
 
+For recursive comparisons, `diff` uses CommandFramework to enumerate each
+directory and identify the targets of followed links. If both sides lead
+back to ancestors, `diff -r` reports the loop, continues with other entries
+and returns status 2. Use `--no-dereference` to compare the links themselves.
+
 `diff -y` and `sdiff` share CommandFramework's Unicode display widths and tab
 stops. For example, `diff -y -t -W 80 old new` and `sdiff -t -w 80 old new`
 use the same 80-column layout. Display clipping leaves merge input intact.

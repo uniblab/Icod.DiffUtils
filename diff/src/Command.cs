@@ -29,6 +29,7 @@ namespace Icod.DiffUtils.Diff;
 using System.Security;
 using Icod.CommandFramework.CommandLine;
 using Icod.CommandFramework.Diagnostics;
+using Icod.CommandFramework.FileSystem.Traversal;
 using Icod.CommandFramework.IO;
 using Expressions::Icod.CommandFramework.RegularExpressions;
 using Icod.DiffUtils.Shared;
@@ -112,7 +113,7 @@ public static class Command {
 
 			var options = await CreateOptionsAsync( parsed, context ).ConfigureAwait( false );
 			var pairs = CreateComparisonPairs( parsed, options );
-			var coordinator = new DiffCoordinator( options, context );
+			var coordinator = new DiffCoordinator( options, context, SystemReadOnlyFileSystemProvider.Instance );
 			var status = ComparisonStatus.Equal;
 			foreach ( var pair in pairs ) {
 				status = Combine( status, await coordinator.CompareAsync( pair.OldPath, pair.NewPath ).ConfigureAwait( false ) );

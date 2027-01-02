@@ -22,29 +22,40 @@
 namespace Icod.DiffUtils.Diff;
 
 using Icod.CommandFramework.Diagnostics;
+using Icod.CommandFramework.FileSystem.Metadata;
+using Icod.CommandFramework.FileSystem.Traversal;
 using Icod.DiffUtils.Shared;
 using Icod.DiffUtils.Shared.Edits;
 using Icod.DiffUtils.Shared.Lines;
+using Icod.Path;
 
 /// <summary>Coordinates file, directory, and standard-input comparisons.</summary>
 internal sealed class DiffCoordinator {
-	private enum PathKind {
-		Missing,
-		File,
-		Directory,
-		SymbolicLink,
-		StandardInput
+	private sealed record Operand( string Path, ReadOnlyFileSystemEntry? Entry ) {
+		public bool IsStandardInput => "-" == this.Path;
+		public bool IsMissing => null == this.Entry && !this.IsStandardInput;
+		public bool IsDirectory => FileSystemEntryKind.Directory == this.Entry?.Kind;
+		public bool IsLink => this.Entry?.Kind is FileSystemEntryKind.SymbolicLink or FileSystemEntryKind.NameSurrogate;
+		public FileSystemEntryIdentity Identity => this.Entry?.EntryIdentity ?? FileSystemEntryIdentity.Unavailable;
+		public string LinkTarget => this.Entry?.LinkTarget ?? throw new IOException( $"{this.Path}: symbolic link target unavailable" );
 	}
 
 	private readonly CommandContext context;
 	private readonly DiffOptions options;
 	private readonly DiffOutputWriter writer;
+	private readonly IReadOnlyFileSystemProvider fileSystem;
+	private readonly IFileSystemMetadataProvider metadata;
+	private readonly HashSet<FileSystemEntryIdentity> oldAncestors = new();
+	private readonly HashSet<FileSystemEntryIdentity> newAncestors = new();
 	private ComparisonDocument? standardInputDocument;
+	private bool AllowMissingOld => this.options.NewFile || this.options.UnidirectionalNewFile;
 
 	/// <summary>Initializes a comparison coordinator.</summary>
-	public DiffCoordinator( DiffOptions options, CommandContext context ) {
+	public DiffCoordinator( DiffOptions options, CommandContext context, IReadOnlyFileSystemProvider fileSystem ) {
 		this.options = options ?? throw new ArgumentNullException( nameof( options ) );
 		this.context = context ?? throw new ArgumentNullException( nameof( context ) );
+		this.fileSystem = fileSystem ?? throw new ArgumentNullException( nameof( fileSystem ) );
+		this.metadata = new SystemFileSystemMetadataProvider( fileSystem );
 		this.writer = new DiffOutputWriter(
 			options,
 			context.StandardOutput,
@@ -57,164 +68,208 @@ internal sealed class DiffCoordinator {
 	public async Task<ComparisonStatus> CompareAsync( string oldPath, string newPath ) {
 		try {
 			this.context.CancellationToken.ThrowIfCancellationRequested();
-			var oldKind = GetPathKind( oldPath, this.options.NoDereference );
-			var newKind = GetPathKind( newPath, this.options.NoDereference );
-			var oldIsDirectory = PathKind.Directory == oldKind;
-			var newIsDirectory = PathKind.Directory == newKind;
-			if ( ( oldIsDirectory && newIsDirectory )
-				|| ( newIsDirectory && PathKind.Missing == oldKind && ( this.options.NewFile || this.options.UnidirectionalNewFile ) )
-				|| ( oldIsDirectory && PathKind.Missing == newKind && this.options.NewFile ) ) {
-				return await this.CompareDirectoriesAsync(
-					oldPath, newPath, oldIsDirectory, newIsDirectory, this.options.StartingFile
-				).ConfigureAwait( false );
+			var left = await this.ObserveAsync( oldPath, this.AllowMissingOld ).ConfigureAwait( false );
+			var right = await this.ObserveAsync( newPath, this.options.NewFile ).ConfigureAwait( false );
+			if ( null == left || null == right ) {
+				return ComparisonStatus.Trouble;
 			}
-			if ( oldIsDirectory ) {
-				if ( PathKind.StandardInput == newKind ) {
+			if ( left.IsMissing && right.IsMissing ) {
+				await this.TroubleAsync( $"{oldPath}: No such file or directory" ).ConfigureAwait( false );
+				return await this.TroubleAsync( $"{newPath}: No such file or directory" ).ConfigureAwait( false );
+			}
+			if ( IsDirectoryPair( left, right ) ) {
+				return await this.CompareDirectoriesAsync( left, right, topLevel: true ).ConfigureAwait( false );
+			}
+			if ( left.IsDirectory || right.IsDirectory ) {
+				if ( left.IsStandardInput || right.IsStandardInput ) {
 					throw new DiffUsageException( "standard input cannot be compared to a directory" );
 				}
-				oldPath = System.IO.Path.Combine( oldPath, GetFileNameRequired( newPath ) );
-				oldKind = GetPathKind( oldPath, this.options.NoDereference );
-			} else if ( newIsDirectory ) {
-				if ( PathKind.StandardInput == oldKind ) {
-					throw new DiffUsageException( "standard input cannot be compared to a directory" );
+				if ( left.IsDirectory ) {
+					oldPath = System.IO.Path.Combine( oldPath, GetFileNameRequired( newPath ) );
+					left = await this.ObserveAsync( oldPath, this.AllowMissingOld ).ConfigureAwait( false );
+				} else {
+					newPath = System.IO.Path.Combine( newPath, GetFileNameRequired( oldPath ) );
+					right = await this.ObserveAsync( newPath, this.options.NewFile ).ConfigureAwait( false );
 				}
-				newPath = System.IO.Path.Combine( newPath, GetFileNameRequired( oldPath ) );
-				newKind = GetPathKind( newPath, this.options.NoDereference );
 			}
-			return await this.CompareLeafAsync( oldPath, oldKind, newPath, newKind ).ConfigureAwait( false );
-		} catch ( DiffUsageException ) {
-			throw;
-		} catch ( OperationCanceledException ) {
-			throw;
+			return await this.CompareEntryAsync( left, right ).ConfigureAwait( false );
 		} catch ( Exception exception ) when ( Command.IsOperationalException( exception ) ) {
-			await this.context.Diagnostics.ErrorAsync( exception.Message, CancellationToken.None ).ConfigureAwait( false );
-			return ComparisonStatus.Trouble;
+			return await this.TroubleAsync( exception.Message ).ConfigureAwait( false );
 		}
 	}
 
-	private async Task<ComparisonStatus> CompareDirectoriesAsync(
-		string oldDirectory,
-		string newDirectory,
-		bool oldExists,
-		bool newExists,
-		string? startingFile = null
-	) {
+	private async ValueTask<Operand?> ObserveAsync( string path, bool allowMissing = false ) {
+		if ( "-" == path ) {
+			return new Operand( path, null );
+		}
+		try {
+			var entry = await this.fileSystem.ObserveAsync(
+				path, followSymbolicLink: !this.options.NoDereference, this.context.CancellationToken
+			).ConfigureAwait( false );
+			return new Operand( path, entry );
+		} catch ( Exception exception ) when ( Command.IsOperationalException( exception ) ) {
+			// The system provider also reports unresolved link chains as missing targets.
+			// Classify that failure before -N can turn a cycle into an empty input.
+			if ( exception is FileNotFoundException && !this.options.NoDereference && this.fileSystem is SystemReadOnlyFileSystemProvider ) {
+				var resolution = await new CanonicalPathResolver().ResolvePhysicalAsync(
+					path, cancellationToken: this.context.CancellationToken
+				).ConfigureAwait( false );
+				if ( resolution.Failure?.Code is CanonicalPathFailureCode.SymbolicLinkLoop or CanonicalPathFailureCode.TooManySymbolicLinks ) {
+					await this.TroubleAsync( $"{path}: Too many levels of symbolic links" ).ConfigureAwait( false );
+					return null;
+				}
+			}
+			var missing = exception is FileNotFoundException or DirectoryNotFoundException;
+			if ( missing && allowMissing ) {
+				return new Operand( path, null );
+			}
+			var message = missing ? "No such file or directory" : exception.Message;
+			await this.TroubleAsync( $"{path}: {message}" ).ConfigureAwait( false );
+			return null;
+		}
+	}
+
+	private static bool IsDirectoryPair( Operand left, Operand right ) {
+		return left.IsDirectory
+			? right.IsDirectory || right.IsMissing
+			: left.IsMissing && right.IsDirectory;
+	}
+
+	private async Task<ComparisonStatus> CompareDirectoriesAsync( Operand left, Operand right, bool topLevel ) {
+		if ( left.Identity.IsAvailable && left.Identity == right.Identity ) {
+			return ComparisonStatus.Equal;
+		}
+		var startingFile = topLevel ? this.options.StartingFile : null;
+		if ( !this.options.Recursive ) {
+			if ( topLevel ) {
+				return await this.CompareContentsAsync( left, right, startingFile ).ConfigureAwait( false );
+			}
+			await this.context.StandardOutput.WriteLineAsync(
+				$"Common subdirectories: {left.Path} and {right.Path}".AsMemory(),
+				this.context.CancellationToken
+			).ConfigureAwait( false );
+			return ComparisonStatus.Equal;
+		}
+		if ( ( left.IsDirectory && !left.Identity.IsAvailable ) || ( right.IsDirectory && !right.Identity.IsAvailable ) ) {
+			var path = left.IsDirectory && !left.Identity.IsAvailable ? left.Path : right.Path;
+			return await this.TroubleAsync( $"{path}: directory identity unavailable for recursive comparison" ).ConfigureAwait( false );
+		}
+
+		// One side may revisit an ancestor while its peer still has a new subtree to compare.
+		// An absent side contributes no directory. Only remove identities added by this frame.
+		var addedLeft = left.IsDirectory && this.oldAncestors.Add( left.Identity );
+		var addedRight = right.IsDirectory && this.newAncestors.Add( right.Identity );
+		if ( !addedLeft && !addedRight ) {
+			var path = left.IsDirectory ? left.Path : right.Path;
+			return await this.TroubleAsync( $"{path}: recursive directory loop" ).ConfigureAwait( false );
+		}
+		try {
+			return await this.CompareContentsAsync( left, right, startingFile ).ConfigureAwait( false );
+		} finally {
+			if ( addedLeft ) {
+				this.oldAncestors.Remove( left.Identity );
+			}
+			if ( addedRight ) {
+				this.newAncestors.Remove( right.Identity );
+			}
+		}
+	}
+
+	private async Task<ComparisonStatus> CompareContentsAsync( Operand left, Operand right, string? startingFile ) {
 		var comparer = this.options.IgnoreFileNameCase
 			? StringComparer.OrdinalIgnoreCase
 			: StringComparer.Ordinal;
-		var oldEntries = oldExists ? this.EnumerateDirectory( oldDirectory, comparer ) : new Dictionary<string, string>( comparer );
-		var newEntries = newExists ? this.EnumerateDirectory( newDirectory, comparer ) : new Dictionary<string, string>( comparer );
-		var candidates = oldEntries.Keys.Concat( newEntries.Keys ).Distinct( comparer );
+		var oldEntries = await this.EnumerateDirectoryAsync( left, comparer ).ConfigureAwait( false );
+		var newEntries = await this.EnumerateDirectoryAsync( right, comparer ).ConfigureAwait( false );
+		var names = oldEntries.Keys.Union( newEntries.Keys, comparer );
 		if ( null != startingFile ) {
-			candidates = candidates.Where( name => 0 <= comparer.Compare( name, startingFile ) );
+			names = names.Where( name => 0 <= comparer.Compare( name, startingFile ) );
 		}
-		var names = candidates.OrderBy( name => name, comparer ).ToArray();
 		var status = ComparisonStatus.Equal;
-		foreach ( var name in names ) {
+		foreach ( var name in names.OrderBy( name => name, comparer ) ) {
 			this.context.CancellationToken.ThrowIfCancellationRequested();
-			var hasOld = oldEntries.TryGetValue( name, out var oldPath );
-			var hasNew = newEntries.TryGetValue( name, out var newPath );
-			PathKind oldKind;
-			PathKind newKind;
-			if ( !hasOld || !hasNew ) {
-				if ( this.options.NewFile || ( this.options.UnidirectionalNewFile && !hasOld ) ) {
-					oldPath ??= System.IO.Path.Combine( oldDirectory, name );
-					newPath ??= System.IO.Path.Combine( newDirectory, name );
-					oldKind = hasOld ? GetPathKind( oldPath, this.options.NoDereference ) : PathKind.Missing;
-					newKind = hasNew ? GetPathKind( newPath, this.options.NoDereference ) : PathKind.Missing;
-					ComparisonStatus pairStatus;
-					if ( ( PathKind.Directory == oldKind && PathKind.Missing == newKind )
-						|| ( PathKind.Missing == oldKind && PathKind.Directory == newKind ) ) {
-						if ( this.options.Recursive ) {
-							pairStatus = await this.CompareDirectoriesAsync(
-								oldPath,
-								newPath,
-								PathKind.Directory == oldKind,
-								PathKind.Directory == newKind
-							).ConfigureAwait( false );
-						} else {
-							await this.context.StandardOutput.WriteLineAsync(
-								$"Common subdirectories: {oldPath} and {newPath}".AsMemory(),
-								this.context.CancellationToken
-							).ConfigureAwait( false );
-							pairStatus = ComparisonStatus.Equal;
-						}
-					} else {
-						pairStatus = await this.CompareLeafAsync( oldPath, oldKind, newPath, newKind ).ConfigureAwait( false );
-					}
-					status = Combine( status, pairStatus );
-				} else {
-					var containing = hasOld ? oldDirectory : newDirectory;
-					await this.context.StandardOutput.WriteLineAsync(
-						$"Only in {containing}: {name}".AsMemory(),
-						this.context.CancellationToken
-					).ConfigureAwait( false );
-					status = Combine( status, ComparisonStatus.Different );
-				}
-				continue;
-			}
-			oldKind = GetPathKind( oldPath!, this.options.NoDereference );
-			newKind = GetPathKind( newPath!, this.options.NoDereference );
-			if ( PathKind.Directory == oldKind && PathKind.Directory == newKind ) {
-				if ( this.options.Recursive ) {
-					status = Combine( status, await this.CompareDirectoriesAsync( oldPath!, newPath!, oldExists: true, newExists: true ).ConfigureAwait( false ) );
-				} else {
-					await this.context.StandardOutput.WriteLineAsync(
-						$"Common subdirectories: {oldPath} and {newPath}".AsMemory(),
-						this.context.CancellationToken
-					).ConfigureAwait( false );
-				}
-				continue;
-			}
-			if ( PathKind.Directory == oldKind && PathKind.Missing == newKind && this.options.NewFile ) {
-				status = Combine( status, await this.CompareDirectoriesAsync( oldPath!, newPath!, oldExists: true, newExists: false ).ConfigureAwait( false ) );
-				continue;
-			}
-			if ( PathKind.Missing == oldKind && PathKind.Directory == newKind && ( this.options.NewFile || this.options.UnidirectionalNewFile ) ) {
-				status = Combine( status, await this.CompareDirectoriesAsync( oldPath!, newPath!, oldExists: false, newExists: true ).ConfigureAwait( false ) );
-				continue;
-			}
-			if ( oldKind != newKind && ( PathKind.Directory == oldKind || PathKind.Directory == newKind ) ) {
+			var oldPath = oldEntries.GetValueOrDefault( name );
+			var newPath = newEntries.GetValueOrDefault( name );
+			if ( ( null == oldPath && !this.AllowMissingOld ) || ( null == newPath && !this.options.NewFile ) ) {
+				var containing = null == oldPath ? right.Path : left.Path;
 				await this.context.StandardOutput.WriteLineAsync(
-					$"File {oldPath} is a {( PathKind.Directory == oldKind ? "directory" : "regular file" )} while file {newPath} is a {( PathKind.Directory == newKind ? "directory" : "regular file" )}".AsMemory(),
+					$"Only in {containing}: {name}".AsMemory(),
 					this.context.CancellationToken
 				).ConfigureAwait( false );
 				status = Combine( status, ComparisonStatus.Different );
 				continue;
 			}
-			status = Combine( status, await this.CompareLeafAsync( oldPath!, oldKind, newPath!, newKind ).ConfigureAwait( false ) );
+			// Only a name absent from the listing is synthetic. A listed but unreadable child is trouble.
+			var oldChild = null == oldPath
+				? new Operand( System.IO.Path.Combine( left.Path, name ), null )
+				: await this.ObserveAsync( oldPath ).ConfigureAwait( false );
+			var newChild = null == newPath
+				? new Operand( System.IO.Path.Combine( right.Path, name ), null )
+				: await this.ObserveAsync( newPath ).ConfigureAwait( false );
+			try {
+				var result = await this.CompareEntryAsync( oldChild, newChild ).ConfigureAwait( false );
+				status = Combine( status, result );
+			} catch ( Exception exception ) when ( Command.IsOperationalException( exception ) ) {
+				status = await this.TroubleAsync( exception.Message ).ConfigureAwait( false );
+			}
 		}
 		return status;
 	}
 
-	private async Task<ComparisonStatus> CompareLeafAsync(
-		string oldPath,
-		PathKind oldKind,
-		string newPath,
-		PathKind newKind
-	) {
-		if ( PathKind.Missing == oldKind && !this.options.NewFile && !this.options.UnidirectionalNewFile ) {
-			throw new FileNotFoundException( $"{oldPath}: No such file or directory", oldPath );
+	private async Task<ComparisonStatus> CompareEntryAsync( Operand? left, Operand? right ) {
+		if ( null == left || null == right ) {
+			return ComparisonStatus.Trouble;
 		}
-		if ( PathKind.Missing == newKind && !this.options.NewFile ) {
-			throw new FileNotFoundException( $"{newPath}: No such file or directory", newPath );
+		if ( IsDirectoryPair( left, right ) ) {
+			return await this.CompareDirectoriesAsync( left, right, topLevel: false ).ConfigureAwait( false );
 		}
-		if ( PathKind.Directory == oldKind || PathKind.Directory == newKind ) {
-			throw new IOException( "cannot compare a directory with an absent file" );
+		if ( !left.IsDirectory && !right.IsDirectory && !left.IsLink && !right.IsLink ) {
+			return await this.CompareLeafAsync( left, right ).ConfigureAwait( false );
 		}
-		var oldInput = await this.LoadInputAsync( oldPath, oldKind, labelIndex: 0 ).ConfigureAwait( false );
-		var newInput = await this.LoadInputAsync( newPath, newKind, labelIndex: 1 ).ConfigureAwait( false );
-		if ( PathKind.SymbolicLink == oldKind || PathKind.SymbolicLink == newKind ) {
-			if ( PathKind.SymbolicLink == oldKind && PathKind.SymbolicLink == newKind && oldInput.Document.Bytes.Span.SequenceEqual( newInput.Document.Bytes.Span ) ) {
-				await this.writer.WriteIdenticalAsync( oldInput, newInput ).ConfigureAwait( false );
+		if ( left.IsMissing || right.IsMissing ) {
+			var missing = left.IsMissing ? left.Path : right.Path;
+			return await this.TroubleAsync( $"{missing}: No such file or directory" ).ConfigureAwait( false );
+		}
+		var oldName = this.GetHeaderName( left.Path, 0 );
+		var newName = this.GetHeaderName( right.Path, 1 );
+		string message;
+		if ( left.IsLink && right.IsLink ) {
+			if ( string.Equals( left.LinkTarget, right.LinkTarget, StringComparison.Ordinal ) ) {
+				await this.writer.WriteIdenticalAsync( oldName, newName ).ConfigureAwait( false );
 				return ComparisonStatus.Equal;
 			}
-			var message = PathKind.SymbolicLink == oldKind && PathKind.SymbolicLink == newKind
-				? $"Symbolic links {oldInput.HeaderName} and {newInput.HeaderName} differ"
-				: $"File {oldInput.HeaderName} is a {DescribeKind( oldKind )} while file {newInput.HeaderName} is a {DescribeKind( newKind )}";
-			await this.context.StandardOutput.WriteLineAsync( message.AsMemory(), this.context.CancellationToken ).ConfigureAwait( false );
-			return ComparisonStatus.Different;
+			message = $"Symbolic links {oldName} and {newName} differ";
+		} else {
+			var oldKind = await this.DescribeAsync( left ).ConfigureAwait( false );
+			var newKind = await this.DescribeAsync( right ).ConfigureAwait( false );
+			message = $"File {oldName} is a {oldKind} while file {newName} is a {newKind}";
 		}
+		await this.context.StandardOutput.WriteLineAsync( message.AsMemory(), this.context.CancellationToken ).ConfigureAwait( false );
+		return ComparisonStatus.Different;
+	}
+
+	private async ValueTask<string> DescribeAsync( Operand operand ) {
+		if ( operand.IsDirectory ) {
+			return "directory";
+		}
+		if ( operand.IsLink ) {
+			return "symbolic link";
+		}
+		if ( FileSystemEntryKind.File == operand.Entry?.Kind ) {
+			// Only a type mismatch needs the size. Do not open the file to compare against a link.
+			var metadata = await this.metadata.GetMetadataAsync(
+				operand.Path, followSymbolicLink: !this.options.NoDereference, this.context.CancellationToken
+			).ConfigureAwait( false );
+			if ( metadata.Size is { IsAvailable: true, Value: 0 } ) {
+				return "regular empty file";
+			}
+		}
+		return "regular file";
+	}
+
+	private async Task<ComparisonStatus> CompareLeafAsync( Operand left, Operand right ) {
+		var oldInput = await this.LoadInputAsync( left, labelIndex: 0 ).ConfigureAwait( false );
+		var newInput = await this.LoadInputAsync( right, labelIndex: 1 ).ConfigureAwait( false );
 		var binary = !this.options.TreatAsText && ( oldInput.Document.ContainsNullByte || newInput.Document.ContainsNullByte );
 		var edInputTrouble = !binary
 			&& await this.writer.WriteEdIncompleteWarningsAsync( oldInput, newInput ).ConfigureAwait( false );
@@ -228,7 +283,7 @@ internal sealed class DiffCoordinator {
 				);
 				await this.writer.WriteAsync( oldInput, newInput, identicalScript ).ConfigureAwait( false );
 			}
-			await this.writer.WriteIdenticalAsync( oldInput, newInput ).ConfigureAwait( false );
+			await this.writer.WriteIdenticalAsync( oldInput.HeaderName, newInput.HeaderName ).ConfigureAwait( false );
 			return edInputTrouble ? ComparisonStatus.Trouble : ComparisonStatus.Equal;
 		}
 		if ( binary ) {
@@ -250,15 +305,16 @@ internal sealed class DiffCoordinator {
 			if ( EmitsUnchangedContent( this.options.OutputStyle ) ) {
 				await this.writer.WriteAsync( oldInput, newInput, script ).ConfigureAwait( false );
 			}
-			await this.writer.WriteIdenticalAsync( oldInput, newInput ).ConfigureAwait( false );
+			await this.writer.WriteIdenticalAsync( oldInput.HeaderName, newInput.HeaderName ).ConfigureAwait( false );
 			return edInputTrouble ? ComparisonStatus.Trouble : ComparisonStatus.Equal;
 		}
 		await this.writer.WriteAsync( oldInput, newInput, script ).ConfigureAwait( false );
 		return edInputTrouble ? ComparisonStatus.Trouble : ComparisonStatus.Different;
 	}
 
-	private async Task<DiffInput> LoadInputAsync( string path, PathKind kind, int labelIndex ) {
-		if ( PathKind.Missing == kind ) {
+	private async Task<DiffInput> LoadInputAsync( Operand operand, int labelIndex ) {
+		var path = operand.Path;
+		if ( operand.IsMissing ) {
 			return new DiffInput(
 				path,
 				path,
@@ -268,23 +324,8 @@ internal sealed class DiffCoordinator {
 				isMissing: true
 			);
 		}
-		if ( PathKind.SymbolicLink == kind ) {
-			var attributes = File.GetAttributes( path );
-			var target = attributes.HasFlag( FileAttributes.Directory )
-				? new DirectoryInfo( path ).LinkTarget
-				: new FileInfo( path ).LinkTarget;
-			target ??= string.Empty;
-			var bytes = System.Text.Encoding.UTF8.GetBytes( target );
-			return new DiffInput(
-				path,
-				path,
-				GetHeaderName( path, labelIndex ),
-				GetModifiedTime( path ),
-				ComparisonDocumentReader.Decode( bytes )
-			);
-		}
 		ComparisonDocument document;
-		if ( PathKind.StandardInput == kind ) {
+		if ( operand.IsStandardInput ) {
 			this.standardInputDocument ??= await ReadStandardInputAsync( this.context ).ConfigureAwait( false );
 			document = this.standardInputDocument;
 		} else {
@@ -297,9 +338,9 @@ internal sealed class DiffCoordinator {
 		}
 		return new DiffInput(
 			path,
-			PathKind.StandardInput == kind ? "standard input" : path,
+			operand.IsStandardInput ? "standard input" : path,
 			GetHeaderName( path, labelIndex ),
-			PathKind.StandardInput == kind ? null : GetModifiedTime( path ),
+			await this.GetModifiedTimeAsync( operand, labelIndex ).ConfigureAwait( false ),
 			document
 		);
 	}
@@ -324,20 +365,29 @@ internal sealed class DiffCoordinator {
 		return true;
 	}
 
-	private Dictionary<string, string> EnumerateDirectory( string directory, StringComparer comparer ) {
+	private async Task<Dictionary<string, string>> EnumerateDirectoryAsync( Operand directory, StringComparer comparer ) {
 		var result = new Dictionary<string, string>( comparer );
-		foreach ( var path in Directory.EnumerateFileSystemEntries( directory ) ) {
+		if ( directory.IsMissing ) {
+			return result;
+		}
+		await foreach ( var child in this.fileSystem.EnumerateDirectoryAsync(
+			directory.Path, this.context.CancellationToken
+		).ConfigureAwait( false ) ) {
 			this.context.CancellationToken.ThrowIfCancellationRequested();
-			var name = GetFileNameRequired( path );
 			// Exclusions may distinguish names that the final pairing policy considers equal.
-			if ( !this.ShouldIncludeDirectoryEntry( name ) ) {
+			if ( !this.ShouldIncludeDirectoryEntry( child.Name ) ) {
 				continue;
 			}
-			if ( !result.TryAdd( name, path ) ) {
-				throw new IOException( $"{directory}: duplicate entry name under the selected case policy: {name}" );
+			if ( !result.TryAdd( child.Name, child.AccessPath ) ) {
+				throw new IOException( $"{directory.Path}: duplicate entry name under the selected case policy: {child.Name}" );
 			}
 		}
 		return result;
+	}
+
+	private async ValueTask<ComparisonStatus> TroubleAsync( string message ) {
+		await this.context.Diagnostics.ErrorAsync( message, this.context.CancellationToken ).ConfigureAwait( false );
+		return ComparisonStatus.Trouble;
 	}
 
 	private static string GetFileNameRequired( string path ) {
@@ -348,44 +398,19 @@ internal sealed class DiffCoordinator {
 		return name;
 	}
 
-	private static PathKind GetPathKind( string path, bool noDereference ) {
-		if ( "-" == path ) {
-			return PathKind.StandardInput;
+	private async ValueTask<DateTimeOffset?> GetModifiedTimeAsync( Operand operand, int labelIndex ) {
+		if ( operand.IsStandardInput || labelIndex < this.options.Labels.Count
+			|| this.options.OutputStyle is not ( DiffOutputStyle.Context or DiffOutputStyle.Unified ) ) {
+			return null;
 		}
-		if ( noDereference ) {
-			try {
-				var attributes = File.GetAttributes( path );
-				if ( attributes.HasFlag( FileAttributes.ReparsePoint ) ) {
-					return PathKind.SymbolicLink;
-				}
-				return attributes.HasFlag( FileAttributes.Directory ) ? PathKind.Directory : PathKind.File;
-			} catch ( FileNotFoundException ) {
-				return PathKind.Missing;
-			} catch ( DirectoryNotFoundException ) {
-				return PathKind.Missing;
-			}
-		}
-		if ( Directory.Exists( path ) ) {
-			return PathKind.Directory;
-		}
-		if ( File.Exists( path ) ) {
-			return PathKind.File;
-		}
-		return PathKind.Missing;
-	}
-
-	private static DateTimeOffset? GetModifiedTime( string path ) {
 		try {
-			return new DateTimeOffset( File.GetLastWriteTimeUtc( path ), TimeSpan.Zero );
-		} catch ( IOException ) {
-			return null;
-		} catch ( UnauthorizedAccessException ) {
+			var metadata = await this.metadata.GetMetadataAsync(
+				operand.Path, followSymbolicLink: !this.options.NoDereference, this.context.CancellationToken
+			).ConfigureAwait( false );
+			return metadata.ModificationTime.IsAvailable ? metadata.ModificationTime.GetRequiredValue().ToUniversalTime() : null;
+		} catch ( Exception exception ) when ( Command.IsOperationalException( exception ) ) {
 			return null;
 		}
-	}
-
-	private static string DescribeKind( PathKind kind ) {
-		return PathKind.SymbolicLink == kind ? "symbolic link" : "regular file";
 	}
 
 	private static bool EmitsUnchangedContent( DiffOutputStyle style ) {

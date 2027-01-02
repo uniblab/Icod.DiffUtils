@@ -82,6 +82,21 @@ or `\` if only the left line lacks one.
 
 ### Comparison and directory selection
 
+By default, `diff -r` follows directory links. It checks the active ancestors
+on each side. A link back to an ancestor can still be compared with a new
+directory on the other side. Separate links to the same subtree are compared
+under each name.
+
+If neither side leads to a new directory, `diff` reports a recursive directory
+loop and proceeds to the next entry. A missing directory under `-N` or
+`--unidirectional-new-file` contributes no new directory. Loop errors and
+unavailable directory identities leave the final status at 2, even if
+later files differ. Two names for the same directory compare equal.
+
+With `--no-dereference`, two links compare by their stored targets. A missing
+peer cannot supply a link target, even under `-N`. An excluded link is never
+followed.
+
 ```text
 -r, --recursive
     Recursively compare subdirectories.
