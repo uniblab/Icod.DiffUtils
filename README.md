@@ -53,13 +53,16 @@ Command-specific concerns such as command-line policy, directory traversal,
 labels, binary reporting, output syntax, editor invocation, and interactive
 behavior remain in the individual command projects.
 
-The commands use `Icod.CommandFramework` for command-line parsing, filesystem
-access, streams, text, locales and process services.
+All five entry points use `Icod.CommandFramework` 3.0.0 for command contexts
+and diagnostics. The four comparison commands also use its option parser and
+input streams. The [framework reuse audit](doc/CommandFramework-3.0.0-audit.md)
+covers candidate improvements to exclusions, temporary files and layout.
 
 `diff -I`, `diff -F` and `sdiff -I` use GNU basic regular expressions from
 `Icod.Expressions` 1.0.0. Both projects reference that package directly and
-use `extern alias Expressions` because CommandFramework 2.1.0 also defines
-the same regular-expression types.
+keep `extern alias Expressions` to isolate the two packages’ overlapping
+`TextDecodingMode` and `InvalidEncodingPolicy` names. CommandFramework 3.0.0
+no longer ships the regular expression engine.
 
 ## Compatibility philosophy
 
@@ -192,9 +195,8 @@ authoritative release-version literal; `Version`, `PackageVersion`,
 `AssemblyVersion`, and `FileVersion` are derived from it for all production
 projects. Both NuGet packages share the same release version.
 
-Version `1.0.4` uses `Icod.Expressions` 1.0.0 for GNU basic regular expressions
-in `diff` and `sdiff`. All five commands report the full release version with
-`--version`, whether run directly or through `diffutil`.
+All five commands report the full release version with `--version`, whether
+run directly or through `diffutil`.
 
 ## Continuous integration
 
