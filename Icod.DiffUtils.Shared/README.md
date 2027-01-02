@@ -1,6 +1,6 @@
 # Icod.DiffUtils.Shared
 
-`Icod.DiffUtils.Shared` contains behavior genuinely shared by two or more GNU Diffutils commands (`cmp`, `diff`, `diff3`, and `sdiff`). General command-line, filesystem, stream, text, locale, process, and platform mechanics are consumed from the published `Icod.CommandFramework` package.
+`Icod.DiffUtils.Shared` contains behavior genuinely shared by two or more GNU Diffutils commands (`cmp`, `diff`, `diff3`, and `sdiff`). `ComparisonInput` uses the `InputOperand`, `InputSource`, and `CommandContext` APIs from `Icod.CommandFramework` 3.0.0 for files and standard input.
 
 The authoritative behavioral baseline is GNU Diffutils 3.12 (12 January 2025).
 

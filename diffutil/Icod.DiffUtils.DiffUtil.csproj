@@ -45,7 +45,7 @@
 		<PublishRepositoryUrl>true</PublishRepositoryUrl>
 		<PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
 		<PackageRequireLicenseAcceptance>True</PackageRequireLicenseAcceptance>
-		<PackageReleaseNotes>diff and sdiff now use Icod.Expressions 1.0.0 for GNU basic regular expressions. All commands report the full release version with --version.</PackageReleaseNotes>
+		<PackageReleaseNotes>All five commands use Icod.CommandFramework 3.0.0. diff and sdiff continue to use Icod.Expressions 1.0.0 for GNU basic regular expressions.</PackageReleaseNotes>
 		<PackageTags>diff;diffutils;cmp;diff3;sdiff;gnu;cli;tool;icod;command-line;diff-utils;diffutil;file-comparison;gnu-diffutils;gnu-utils;posix;text-comparison;comparison;unified-diff</PackageTags>
 		<PackageIcon>icon.png</PackageIcon>
 	</PropertyGroup>
@@ -53,7 +53,7 @@
 		<PlatformTarget>AnyCPU</PlatformTarget>
 	</PropertyGroup>
 	<ItemGroup>
-		<PackageReference Include="Icod.CommandFramework" Version="2.1.0" />
+		<PackageReference Include="Icod.CommandFramework" Version="3.0.0" />
 		<ProjectReference Include="..\cmp\Icod.DiffUtils.Cmp.csproj" />
 		<ProjectReference Include="..\diff\Icod.DiffUtils.Diff.csproj" />
 		<ProjectReference Include="..\diff3\Icod.DiffUtils.Diff3.csproj" />
