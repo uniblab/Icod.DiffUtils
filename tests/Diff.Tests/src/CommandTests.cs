@@ -49,6 +49,29 @@ public sealed class CommandTests {
 		Assert.Equal( string.Empty, result.Error );
 	}
 
+	/// <summary>One common line separates replacements in normal and zero-context output.</summary>
+	[Fact]
+	public async Task ReplacementsAroundOneCommonLineRemainSeparate() {
+		using var fixture = new FileFixture();
+		var first = fixture.Write( "first", "left\nsame\nleft2\n" );
+		var second = fixture.Write( "second", "right\nsame\nright2\n" );
+		var normal = await RunAsync( first, second );
+		Assert.Equal( 1, normal.Status );
+		Assert.Equal(
+			$"1c1{Nl}< left{Nl}---{Nl}> right{Nl}3c3{Nl}< left2{Nl}---{Nl}> right2{Nl}",
+			normal.Output
+		);
+		Assert.Empty( normal.Error );
+
+		var unified = await RunAsync( "-U0", "--label", "A", "--label", "B", first, second );
+		Assert.Equal( 1, unified.Status );
+		Assert.Equal(
+			$"--- A{Nl}+++ B{Nl}@@ -1 +1 @@{Nl}-left{Nl}+right{Nl}@@ -3 +3 @@{Nl}-left2{Nl}+right2{Nl}",
+			unified.Output
+		);
+		Assert.Empty( unified.Error );
+	}
+
 	/// <summary>Unified output uses labels and zero-context ranges consumable by patch.</summary>
 	[Fact]
 	public async Task UnifiedFormatUsesLabelsAndRanges() {
