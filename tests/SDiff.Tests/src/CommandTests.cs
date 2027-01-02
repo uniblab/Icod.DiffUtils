@@ -326,6 +326,14 @@ public sealed class CommandTests {
 	[InlineData( "cancel", 130 )]
 	[InlineData( "cancel-held", 130 )]
 	public async Task EditorWorkspaceIsRemovedAfterEachOutcome( string action, int expectedStatus ) {
+		// Exercise the Windows exit race with a fresh editor and workspace on every iteration.
+		var iterations = OperatingSystem.IsWindows() && ( action is "cancel" or "cancel-held" ) ? 5 : 1;
+		for ( var index = 0; index < iterations; index++ ) {
+			await AssertEditorWorkspaceRemovedAsync( action, expectedStatus );
+		}
+	}
+
+	private static async Task AssertEditorWorkspaceRemovedAsync( string action, int expectedStatus ) {
 		using var fixture = new FileFixture();
 		var left = fixture.Write( "left", "café\r\nlast" );
 		var right = fixture.Write( "right", "other\n" );
