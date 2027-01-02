@@ -38,7 +38,7 @@
 	</PropertyGroup>
 	<ItemGroup>
 		<PackageReference Include="Icod.CommandFramework" Version="3.0.0" />
-		<PackageReference Include="Icod.Expressions" Version="1.0.0" Aliases="Expressions" />
+		<PackageReference Include="Icod.Expressions" Version="1.0.1" Aliases="Expressions" />
 		<ProjectReference Include="..\Icod.DiffUtils.Shared\Icod.DiffUtils.Shared.csproj" />
 	</ItemGroup>
 	<PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">

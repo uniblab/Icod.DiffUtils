@@ -55,11 +55,14 @@ behavior remain in the individual command projects.
 
 All five entry points use `Icod.CommandFramework` 3.0.0 for command contexts
 and diagnostics. The four comparison commands also use its option parser and
-input streams. The [framework reuse audit](doc/CommandFramework-3.0.0-audit.md)
-covers candidate improvements to exclusions, temporary files and layout.
+input streams. For directory comparisons, `diff` uses the framework's pathname
+matcher for `-x` and `-X`. For example, `diff -r -x 'item[0-9].tmp' old new`
+skips matching names at every depth. Use `-X -` to read one pattern per line
+from standard input. See the [exclusion options](diff/README.md#comparison-and-directory-selection)
+and [framework reuse audit](doc/CommandFramework-3.0.0-audit.md) for details.
 
 `diff -I`, `diff -F` and `sdiff -I` use GNU basic regular expressions from
-`Icod.Expressions` 1.0.0. Both projects reference that package directly and
+`Icod.Expressions` 1.0.1. Both projects reference that package directly and
 keep `extern alias Expressions` to isolate the two packages’ overlapping
 `TextDecodingMode` and `InvalidEncodingPolicy` names. CommandFramework 3.0.0
 no longer ships the regular expression engine.

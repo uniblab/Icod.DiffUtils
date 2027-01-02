@@ -24,6 +24,7 @@ extern alias Expressions;
 namespace Icod.DiffUtils.Diff;
 
 using Expressions::Icod.CommandFramework.RegularExpressions;
+using Icod.CommandFramework.FileSystem.Traversal;
 using Icod.DiffUtils.Shared.Lines;
 
 /// <summary>Contains validated command options and compiled matching policies.</summary>
@@ -72,8 +73,8 @@ internal sealed class DiffOptions {
 	public string? StartingFile { get; set; }
 	/// <summary>Gets the repeated alternate header labels.</summary>
 	public List<string> Labels { get; } = new();
-	/// <summary>Gets the directory exclusion patterns.</summary>
-	public List<string> ExcludePatterns { get; } = new();
+	/// <summary>Gets the parsed patterns for individual directory entries.</summary>
+	public List<PathnamePattern> ExcludePatterns { get; } = new();
 	/// <summary>Gets the compiled line patterns used by <c>-I</c>.</summary>
 	public List<ICompiledRegularExpression> IgnoredLinePatterns { get; } = new();
 	/// <summary>Gets or sets the function-context expression.</summary>
@@ -82,4 +83,18 @@ internal sealed class DiffOptions {
 	public bool ShowCFunction { get; set; }
 	/// <summary>Gets or sets the line normalization policy.</summary>
 	public LineComparisonPolicy ComparisonPolicy { get; set; } = new();
+
+	/// <summary>Parses an exclusion with the file-name case policy in effect at this option.</summary>
+	public void AddExclusion( string pattern ) {
+		// Exclusions apply to base names. Pathname matching could otherwise discard a trailing separator or "./".
+		if ( 0 == pattern.Length || pattern.AsSpan().ContainsAny(
+			System.IO.Path.DirectorySeparatorChar, System.IO.Path.AltDirectorySeparatorChar, '\0'
+		) ) {
+			return;
+		}
+		this.ExcludePatterns.Add( PathnamePattern.Parse( pattern, new PathnamePatternOptions {
+			CaseSensitivity = this.IgnoreFileNameCase ? PathCaseSensitivity.Insensitive : PathCaseSensitivity.Sensitive,
+			LeadingPeriodPolicy = LeadingPeriodPolicy.WildcardMayMatch
+		} ) );
+	}
 }

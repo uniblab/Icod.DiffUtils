@@ -91,13 +91,21 @@ Binary inputs are detected unless `--text` is requested. Directory comparison, m
 
 --ignore-file-name-case
 --no-ignore-file-name-case
-    Enable or disable case-insensitive directory-entry matching.
+    Enable or disable case-insensitive matching. Each exclusion keeps
+    the setting in effect when supplied. The last setting controls
+    directory pairing and the starting name. The default is sensitive.
 
 -x, --exclude=PATTERN
-    Exclude files whose names match PATTERN.
+    Skip files and directories whose base names match PATTERN at any
+    depth. Use * for zero or more characters, ? for one character,
+    [0-9] for a range and [!0-9] for its complement. Wildcards can match
+    a leading period. Quote patterns to prevent shell expansion.
+    Spaces in PATTERN are significant.
 
 -X, --exclude-from=FILE
-    Read exclusion patterns from FILE.
+    Read one pattern per line from FILE or from standard input with -X -.
+    Ignore blank lines and trailing whitespace. Keep leading whitespace.
+    Repeat or combine -x and -X to exclude names matching any pattern.
 
 -S, --starting-file=FILE
     Skip names that sort before FILE at the top level of each directory
@@ -137,6 +145,21 @@ Binary inputs are detected unless `--text` is requested. Directory comparison, m
 --strip-trailing-cr
     Strip a trailing carriage return before line comparison.
 ```
+
+For example, these commands skip temporary files and entire `cache` directories
+at every depth. Each pattern matches a single name. A pattern such as
+`cache/*.tmp` cannot select descendants by path.
+
+```sh
+diff -r -x '*.tmp' -x cache old new
+printf '%s\n' '*.tmp' cache | diff -r -X - old new
+```
+
+Use `[[]` for a literal opening bracket. An unmatched opening bracket is
+literal. Backslash quotes the next character on Unix and separates path
+components on Windows. Use ascending ranges such as `[0-9]`. CommandFramework
+3.0.0 accepts reversed ranges and does not support named classes such as
+`[[:digit:]]`.
 
 ### Formatting and compatibility switches
 
