@@ -39,9 +39,9 @@ The [single-file design](../sdiff/src/README.md#merge-output) avoids a full roll
 
 ### 4. Share display width and tab calculations
 
-[SideBySideLayout](../Icod.DiffUtils.Shared/src/Layout/SideBySideLayout.cs) maintains its own wide-character ranges. It counts U+231A as one column. `UnicodeDisplayWidthProvider.Instance.GetWidth` returns two. With `⌚x` opposite `ab`, `diff -y -t -W 17` placed the separator one column farther right than GNU diff under `C.UTF-8`.
+**Resolved after the audit.** [SideBySideLayout](../Icod.DiffUtils.Shared/src/Layout/SideBySideLayout.cs) uses CommandFramework's `UnicodeDisplayWidthProvider`, `DisplayColumnState` and `TabStopSet`. [DiffOutputWriter](../diff/src/DiffOutputWriter.cs) now uses the same formatter as [SDiffOutputWriter](../sdiff/src/SDiffOutputWriter.cs). With `⌚x` opposite `ab`, `diff -y -t -W 17` now places the separator in column 9, matching GNU diff 3.10 under `C.UTF-8`.
 
-Use the provider with explicit handling for negative widths. Replace UTF-16 `PadRight` in [DiffOutputWriter](../diff/src/DiffOutputWriter.cs) with display-column padding. Evaluate `TabStopSet.Every` and `DisplayColumnState` for output. Keep gutter placement, clipping and markers in DiffUtils. Test combining marks, controls, backspace, wide characters, narrow fields and large tab intervals. Qualify [comparison normalization](../Icod.DiffUtils.Shared/src/Lines/LineNormalizer.cs) separately because changing `-E` can change the exit status.
+[Layout tests](../tests/DiffUtils.Shared.Tests/src/SideBySideLayoutTests.cs) cover wide and combining characters, controls, clipping, cursor movement and large tab intervals. [Merge tests](../tests/SDiff.Tests/src/CommandTests.cs) check that a selected line retains its tabs and full text. Review [comparison normalization](../Icod.DiffUtils.Shared/src/Lines/LineNormalizer.cs) separately because changing `-E` can change the exit status.
 
 ### 5. Reuse filesystem observations during paired traversal
 

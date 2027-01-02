@@ -18,6 +18,12 @@ The command compares files or directories using the shared in-process Diffutils 
 
 Binary inputs are detected unless `--text` is requested. Directory comparison, missing-file handling, labels, and side-by-side formatting are implemented without invoking an external `diff` program.
 
+In side-by-side output (`-y`), `-W` sets the total width in display columns.
+The right field begins at a tab stop unless you use `-t` to expand tabs.
+Each side shows the original spelling even when `-i` ignores a case difference.
+On a changed row, `|` becomes `/` if only the right line lacks a final newline
+or `\` if only the left line lacks one.
+
 ## OPTIONS
 
 ### Output formats

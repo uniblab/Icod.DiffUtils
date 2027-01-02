@@ -18,6 +18,11 @@ Without `--output`, the command displays a side-by-side comparison of two inputs
 
 A single input may be `-` to read standard input in display mode. Interactive merge mode requires two named files.
 
+The width (`-w`) counts display columns, including the gutter. Wide characters
+can occupy two columns and combining marks can occupy zero. Narrowing the
+display or expanding tabs with `-t` leaves the full text and tabs available
+when you select a line for the merge.
+
 ## OPTIONS
 
 ```text

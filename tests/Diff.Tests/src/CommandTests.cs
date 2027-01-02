@@ -223,6 +223,89 @@ public sealed class CommandTests {
 		);
 	}
 
+	/// <summary>Side-by-side padding and clipping count display columns on both sides of the gutter.</summary>
+	[Theory]
+	[InlineData( "⌚x", "⌚x     | ab" )]
+	[InlineData( "e\u0301x", "e\u0301x      | ab" )]
+	[InlineData( "A\u0001B", "A\u0001B      | ab" )]
+	[InlineData( "x\bby", "x\bby      | ab" )]
+	[InlineData( "abc\rX", "abc\rX       | ab" )]
+	[InlineData( "abcdef⌚x", "abcdef  | ab" )]
+	[InlineData( "⌚\tx", "⌚  x   | ab" )]
+	public async Task SideBySideUsesDisplayColumns( string text, string expected ) {
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", text + "\n" );
+		var right = fixture.Write( "right", "ab\n" );
+		var result = await RunAsync( "-y", "-t", "-W", "17", "--tabsize=4", left, right );
+		Assert.Equal( 1, result.Status );
+		Assert.Equal( expected + Nl, result.Output );
+		Assert.Empty( result.Error );
+	}
+
+	/// <summary>Common, inserted and deleted lines share the same field geometry.</summary>
+	[Fact]
+	public async Task SideBySideAlignsOneSidedRows() {
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", "L\nsame\n" );
+		var right = fixture.Write( "right", "same\nR\n" );
+		var result = await RunAsync( "-y", "-t", "-W", "17", left, right );
+		Assert.Equal( 1, result.Status );
+		Assert.Equal( $"L       <{Nl}same      same{Nl}        > R{Nl}", result.Output );
+	}
+
+	/// <summary>Common rows show both original texts even when comparison ignores case.</summary>
+	[Fact]
+	public async Task SideBySideUsesTheOriginalFieldsAndTabAlignedGutter() {
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", "⌚x\n" );
+		var right = fixture.Write( "right", "⌚X\n" );
+		var both = await RunAsync( "-yi", "-W", "25", left, right );
+		var first = await RunAsync( "-yi", "-W", "25", "--left-column", left, right );
+		var neither = await RunAsync( "-yi", "-W", "25", "--suppress-common-lines", left, right );
+		Assert.Equal( 0, both.Status );
+		Assert.Equal( $"⌚x\t\t⌚X{Nl}", both.Output );
+		Assert.Equal( $"⌚x\t    ({Nl}", first.Output );
+		Assert.Empty( neither.Output );
+	}
+
+	/// <summary>Filtered changes stay in the common range and keep the original text on each side.</summary>
+	[Fact]
+	public async Task SideBySideRespectsFilteredDifferences() {
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", "old\r\ncommon\r\n#skip\r\n" );
+		var right = fixture.Write( "right", "new\ncommon\n#other\n" );
+		var result = await RunAsync( "-y", "-t", "-W", "17", "--strip-trailing-cr", "-I", "^#", left, right );
+		Assert.Equal( 1, result.Status );
+		Assert.Equal( $"old     | new{Nl}common    common{Nl}#skip     #other{Nl}", result.Output );
+		Assert.Empty( result.Error );
+	}
+
+	/// <summary>A narrow output width can leave space only for the gutter.</summary>
+	[Fact]
+	public async Task SideBySideRespectsNarrowWidth() {
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", "a\nb\n" );
+		var right = fixture.Write( "right", "A\nb\n" );
+		var result = await RunAsync( "-y", "-W", "2", left, right );
+		Assert.Equal( 1, result.Status );
+		Assert.Equal( $"| {Nl}  {Nl}", result.Output );
+	}
+
+	/// <summary>Side-by-side output retains incomplete line markers and does not invent a final newline.</summary>
+	[Theory]
+	[InlineData( "left\n", "right", "left    / right", true )]
+	[InlineData( "left", "right\n", "left    \\ right", true )]
+	[InlineData( "left", "right", "left    | right", false )]
+	[InlineData( "left", "left", "left      left", false )]
+	public async Task SideBySideRetainsLineEndings( string first, string second, string expected, bool terminated ) {
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", first );
+		var right = fixture.Write( "right", second );
+		var result = await RunAsync( "-y", "-t", "-W", "17", left, right );
+		Assert.Equal( first == second ? 0 : 1, result.Status );
+		Assert.Equal( terminated ? expected + Nl : expected, result.Output );
+	}
+
 	/// <summary>Initial-tab mode preserves context prefixes before the alignment tab.</summary>
 	[Fact]
 	public async Task InitialTabPreservesContextPrefixes() {

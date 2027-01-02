@@ -76,7 +76,7 @@ internal sealed class DiffOutputWriter {
 				await this.WriteRcsAsync( script ).ConfigureAwait( false );
 				break;
 			case DiffOutputStyle.SideBySide:
-				await this.WriteSideBySideAsync( script ).ConfigureAwait( false );
+				await this.WriteSideBySideAsync( oldInput, newInput, script ).ConfigureAwait( false );
 				break;
 			case DiffOutputStyle.IfDef:
 				await this.WriteIfDefAsync( script ).ConfigureAwait( false );
@@ -300,53 +300,59 @@ internal sealed class DiffOutputWriter {
 		}
 	}
 
-	private async Task WriteSideBySideAsync( EditScript script ) {
-		var fieldWidth = Math.Max( 1, ( this.options.Width - 3 ) / 2 );
-		if ( !script.HasDifferences ) {
-			foreach ( var operation in script.Operations.Where( operation => operation.OldIndex.HasValue ) ) {
-				var text = SideBySideLayout.FitText(
-					GetSideContent( operation.Line.Content, this.options ),
-					fieldWidth,
+	private async Task WriteSideBySideAsync( DiffInput oldInput, DiffInput newInput, EditScript script ) {
+		// Equal edit operations store only one line. Use both originals for comparison-equivalent
+		// text and treat the ranges between the surviving difference blocks as common.
+		var oldLines = oldInput.Document.Lines;
+		var newLines = newInput.Document.Lines;
+		var oldIndex = 0;
+		var newIndex = 0;
+		foreach ( var difference in script.Differences ) {
+			await WriteThroughAsync( difference.OldStart, difference.NewStart, common: true ).ConfigureAwait( false );
+			await WriteThroughAsync(
+				difference.OldStart + difference.OldLength,
+				difference.NewStart + difference.NewLength,
+				common: false
+			).ConfigureAwait( false );
+		}
+		await WriteThroughAsync( oldLines.Count, newLines.Count, common: true ).ConfigureAwait( false );
+
+		async ValueTask WriteThroughAsync( int oldEnd, int newEnd, bool common ) {
+			while ( oldIndex < oldEnd || newIndex < newEnd ) {
+				this.cancellationToken.ThrowIfCancellationRequested();
+				var left = oldIndex < oldEnd ? oldLines[oldIndex++] : null;
+				var right = newIndex < newEnd ? newLines[newIndex++] : null;
+				if ( common && ( this.options.SuppressCommonLines || ( this.options.LeftColumn && null == left ) ) ) {
+					continue;
+				}
+				if ( common && this.options.LeftColumn ) {
+					right = null;
+				}
+				var line = SideBySideLayout.FormatRow(
+					null == left ? null : GetOutputContent( left, this.options ),
+					GetSideMarker( left, right, common ),
+					null == right ? null : GetOutputContent( right, this.options ),
+					this.options.Width,
 					this.options.TabSize,
 					this.options.ExpandTabs
 				);
-				if ( this.options.SuppressCommonLines ) {
-					continue;
+				if ( true == left?.HasLineTerminator || true == right?.HasLineTerminator ) {
+					await this.WriteLineAsync( line ).ConfigureAwait( false );
+				} else {
+					await this.output.WriteAsync( line.AsMemory(), this.cancellationToken ).ConfigureAwait( false );
 				}
-				await this.WriteLineAsync(
-					this.options.LeftColumn ? text : string.Concat( text.PadRight( fieldWidth ), "   ", text )
-				).ConfigureAwait( false );
-			}
-			return;
-		}
-		foreach ( var row in SideBySideLayout.BuildRows( script ) ) {
-			if ( row.IsCommon && this.options.SuppressCommonLines ) {
-				continue;
-			}
-			var left = SideBySideLayout.FitText(
-				GetSideContent( row.Left ?? string.Empty, this.options ),
-				fieldWidth,
-				this.options.TabSize,
-				this.options.ExpandTabs
-			);
-			if ( row.IsCommon && this.options.LeftColumn ) {
-				await this.WriteLineAsync( left ).ConfigureAwait( false );
-				continue;
-			}
-			var right = SideBySideLayout.FitText(
-				GetSideContent( row.Right ?? string.Empty, this.options ),
-				fieldWidth,
-				this.options.TabSize,
-				this.options.ExpandTabs
-			);
-			if ( '<' == row.Marker ) {
-				await this.WriteLineAsync( string.Concat( left.PadRight( fieldWidth ), " <" ) ).ConfigureAwait( false );
-			} else if ( '>' == row.Marker ) {
-				await this.WriteLineAsync( string.Concat( new string( ' ', fieldWidth ), " > ", right ) ).ConfigureAwait( false );
-			} else {
-				await this.WriteLineAsync( string.Concat( left.PadRight( fieldWidth ), " ", row.Marker, " ", right ) ).ConfigureAwait( false );
 			}
 		}
+	}
+
+	private static char GetSideMarker( ComparisonLine? left, ComparisonLine? right, bool common ) {
+		return ( left, right ) switch {
+			( null, _ ) => common ? ')' : '>',
+			( _, null ) => common ? '(' : '<',
+			_ when common => ' ',
+			_ when left.HasLineTerminator == right.HasLineTerminator => '|',
+			_ => left.HasLineTerminator ? '/' : '\\'
+		};
 	}
 
 	private async Task WriteIfDefAsync( EditScript script ) {
@@ -485,12 +491,6 @@ internal sealed class DiffOutputWriter {
 
 	private Task WriteLineAsync( string value ) {
 		return this.output.WriteLineAsync( value.AsMemory(), this.cancellationToken );
-	}
-
-	private static string GetSideContent( string value, DiffOptions options ) {
-		return options.ComparisonPolicy.StripTrailingCarriageReturn && 0 < value.Length && '\r' == value[^1]
-			? value[..^1]
-			: value;
 	}
 
 	private static string GetOutputContent( ComparisonLine line, DiffOptions options ) {
