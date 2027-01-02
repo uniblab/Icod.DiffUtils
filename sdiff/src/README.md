@@ -31,8 +31,25 @@ and directory-not-empty errors or pending deletion up to six times. Delays
 double from 10 to 320 ms. A persistent failure can leave files behind, but
 does not change the editor result or cancellation status.
 
-Merge output is written to a unique temporary file in the destination directory
-and replaces the requested path only after every difference is resolved. Quit,
-EOF, cancellation, editor failure, and filesystem failure remove the temporary
-file and leave an existing destination unchanged. Binary merge mode follows GNU
-behavior by transactionally producing an empty output file without prompting.
+## Merge output
+
+[SDiffMergeOutput](SDiffMergeOutput.cs) uses CommandFramework's
+`SystemTransactionalReplacementFileSystem` to create, write, flush and commit
+one sibling file. [SDiffMergeEngine](SDiffMergeEngine.cs) writes UTF-8 text
+without a byte-order mark and leaves the stream open for the provider. The
+binary branch in [Command](Command.cs) supplies an empty writer.
+
+The writer observes the destination without following the final link and
+checks it again before publication. It requests a no-replace commit for an
+absent destination and disallows a non-atomic fallback. A single rename or
+replacement completes the operation. This avoids copying the old file for
+rollback and allows Unix output links to be replaced directly. The checks
+cannot detect every concurrent edit or prevent a race after the last check.
+
+The Unix stage requests `0600`. If the creation mask removes owner write,
+the writer restores owner access so the provider can reopen the file. After
+the content is complete, it applies the [output mode](../README.md#merge-output)
+using a no-follow mutation precondition. On failure, cleanup checks the stage
+identity when available and runs independently of command cancellation.
+A persistent cleanup failure may leave the stage behind. The original
+diagnostic and exit status take precedence.

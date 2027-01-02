@@ -143,9 +143,10 @@ public static class Command {
 					).ConfigureAwait( false );
 				}
 				if ( null != options.OutputPath ) {
-					await WriteTransactionalBytesAsync(
+					// A binary merge publishes an empty file without prompting.
+					await SDiffMergeOutput.WriteAsync(
 						options.OutputPath,
-						ReadOnlyMemory<byte>.Empty,
+						static ( _, _ ) => ValueTask.CompletedTask,
 						context.CancellationToken
 					).ConfigureAwait( false );
 				}
@@ -169,13 +170,18 @@ public static class Command {
 				var writer = new SDiffOutputWriter( context.StandardOutput, options, context.CancellationToken );
 				await writer.WriteComparisonAsync( comparison ).ConfigureAwait( false );
 			} else {
-				await SDiffMergeEngine.MergeAsync(
-					comparison,
-					inputs[0],
-					inputs[1],
-					options,
-					context,
-					editor ?? new ProcessSDiffEditor()
+				await SDiffMergeOutput.WriteAsync(
+					options.OutputPath,
+					( stream, _ ) => SDiffMergeEngine.MergeAsync(
+						stream,
+						comparison,
+						inputs[0],
+						inputs[1],
+						options,
+						context,
+						editor ?? new ProcessSDiffEditor()
+					),
+					context.CancellationToken
 				).ConfigureAwait( false );
 			}
 			return comparison.HasDifferences
@@ -322,45 +328,6 @@ public static class Command {
 			inputs.Add( new SDiffInput( operand, comparisonInput.DisplayName, document ) );
 		}
 		return inputs.AsReadOnly();
-	}
-
-	private static async Task WriteTransactionalBytesAsync(
-		string outputPath,
-		ReadOnlyMemory<byte> bytes,
-		CancellationToken cancellationToken
-	) {
-		var fullPath = System.IO.Path.GetFullPath( outputPath );
-		var directory = System.IO.Path.GetDirectoryName( fullPath ) ?? Directory.GetCurrentDirectory();
-		var temporaryPath = System.IO.Path.Combine(
-			directory,
-			$".{System.IO.Path.GetFileName( fullPath )}.sdiff-{Guid.NewGuid():N}.tmp"
-		);
-		var committed = false;
-		try {
-			await using ( var stream = new FileStream(
-				temporaryPath,
-				FileMode.CreateNew,
-				FileAccess.Write,
-				FileShare.None,
-				65536,
-				FileOptions.Asynchronous | FileOptions.SequentialScan
-			) ) {
-				await stream.WriteAsync( bytes, cancellationToken ).ConfigureAwait( false );
-				await stream.FlushAsync( cancellationToken ).ConfigureAwait( false );
-			}
-			File.Move( temporaryPath, fullPath, overwrite: true );
-			committed = true;
-		} finally {
-			if ( !committed ) {
-				try {
-					File.Delete( temporaryPath );
-				} catch ( IOException ) {
-					// Cleanup must not mask the original failure.
-				} catch ( UnauthorizedAccessException ) {
-					// Cleanup must not mask the original failure.
-				}
-			}
-		}
 	}
 
 	private static int ParsePositiveInt( string value, string description ) {

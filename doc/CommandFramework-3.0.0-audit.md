@@ -21,7 +21,7 @@ The same cases reproduced before and after the dependency upgrade on Linux x64. 
 
 The original editor wrote the initial merge text to a GUID-named file in the system temporary directory. With a Linux umask of `022`, a test editor observed mode `0644` and left a backup behind.
 
-**Resolved after the audit.** [ProcessSDiffEditor](../sdiff/src/ProcessSDiffEditor.cs) now uses a separate [TemporaryWorkspace](https://github.com/uniblab/Icod.CommandFramework/blob/v3.0.0/src/Temporary/TemporaryWorkspace.cs) for each edit. The same check observed a `0700` directory and a `0600` file, with no backup remaining. [Process tests](../tests/SDiff.Tests/src/CommandTests.cs) cover in-place saves, replacement by rename, editor failure and cancellation. The final merge output still uses a sibling file as described in item 3.
+**Resolved after the audit.** [ProcessSDiffEditor](../sdiff/src/ProcessSDiffEditor.cs) now uses a separate [TemporaryWorkspace](https://github.com/uniblab/Icod.CommandFramework/blob/v3.0.0/src/Temporary/TemporaryWorkspace.cs) for each edit. The same check observed a `0700` directory and a `0600` file, with no backup remaining. [Process tests](../tests/SDiff.Tests/src/CommandTests.cs) cover in-place saves, replacement by rename, editor failure and cancellation. Item 3 covers the separate merge output.
 
 ### 2. Use framework inputs and pathname matching for diff exclusions
 
@@ -33,9 +33,9 @@ The original editor wrote the initial merge text to a GUID-named file in the sys
 
 ### 3. Share one output writer for both sdiff merge paths
 
-[Binary output](../sdiff/src/Command.cs) and [interactive output](../sdiff/src/SDiffMergeEngine.cs) independently create a sibling file, write it, rename it over the destination and delete it on failure. Both can attempt deletion even if creation failed. Record ownership only after successful creation.
+**Resolved after the audit.** [SDiffMergeOutput](../sdiff/src/SDiffMergeOutput.cs) now uses the [transactional sibling operations](https://github.com/uniblab/Icod.CommandFramework/blob/v3.0.0/src/FileSystem/TransactionalReplacement/SystemTransactionalReplacementFileSystem.cs) for both empty binary output and interactive merges. Cleanup starts only after successful exclusive creation and checks the sibling's identity when available. The destination is checked again after the write.
 
-Use a single command-local writer with the [sibling file operations](https://github.com/uniblab/Icod.CommandFramework/blob/v3.0.0/src/FileSystem/TransactionalReplacement/SystemTransactionalReplacementFileSystem.cs). The framework stage had mode `0600` and the current output had mode `0644` under umask `022`. Decide the published mode explicitly. Test new and existing destinations, link handling, quit, EOF, cancellation, write failure, and empty binary output. The full transaction also stages rollback copies and restricts existing targets to ordinary files with stable identity. Review those costs and semantics before adopting it.
+The [single-file design](../sdiff/src/README.md#merge-output) avoids a full rollback copy and preserves Unix replacement of terminal symlinks. Under umask `022` on Linux, the stage was `0600`, new output was `0644` and replacing a private file retained `0600`. A forced file-size limit during writing returned 2, preserved the destination and left no sibling. [Command tests](../tests/SDiff.Tests/src/CommandTests.cs) cover publication, link handling, concurrent changes, quit, EOF, editor failure and cancellation.
 
 ### 4. Share display width and tab calculations
 
