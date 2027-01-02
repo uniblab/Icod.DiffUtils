@@ -254,6 +254,92 @@ public sealed class CommandTests {
 		Assert.Contains( "> new", result.Output, StringComparison.Ordinal );
 	}
 
+	/// <summary>The first selected directory includes children whose names precede the starting file.</summary>
+	[Fact]
+	public async Task StartingFileOnlyFiltersTopLevelEntries() {
+		using var fixture = new FileFixture();
+		var left = fixture.Directory( "left" );
+		var right = fixture.Directory( "right" );
+		Directory.CreateDirectory( System.IO.Path.Combine( left, "z" ) );
+		Directory.CreateDirectory( System.IO.Path.Combine( right, "z" ) );
+		File.WriteAllText( System.IO.Path.Combine( left, "a" ), "skip\n" );
+		File.WriteAllText( System.IO.Path.Combine( left, "z", "a" ), "old\n" );
+		File.WriteAllText( System.IO.Path.Combine( right, "z", "a" ), "new\n" );
+
+		var result = await RunAsync( "-r", "-S", "z", left, right );
+
+		Assert.Equal( 1, result.Status );
+		Assert.Equal( $"1c1{Nl}< old{Nl}---{Nl}> new{Nl}", result.Output );
+		Assert.Empty( result.Error );
+	}
+
+	/// <summary>Recursive exclusions still apply below a starting name that is absent at the top level.</summary>
+	[Fact]
+	public async Task StartingFileKeepsExclusionsInDescendants() {
+		using var fixture = new FileFixture();
+		var left = fixture.Directory( "left" );
+		var right = fixture.Directory( "right" );
+		var nested = System.IO.Path.Combine( "z", "sub" );
+		var child = Directory.CreateDirectory( System.IO.Path.Combine( left, nested ) ).FullName;
+		Directory.CreateDirectory( System.IO.Path.Combine( right, nested ) );
+		File.WriteAllText( System.IO.Path.Combine( child, "a" ), "keep\n" );
+		File.WriteAllText( System.IO.Path.Combine( child, "z.tmp" ), "exclude\n" );
+
+		var result = await RunAsync( "-r", "--starting-file=m", "-x", "*.tmp", left, right );
+
+		Assert.Equal( 1, result.Status );
+		Assert.Equal( $"Only in {child}: a{Nl}", result.Output );
+		Assert.Empty( result.Error );
+	}
+
+	/// <summary>An absent directory operand still starts at the requested name and compares whole subtrees.</summary>
+	[Theory]
+	[InlineData( "-N", true )]
+	[InlineData( "-N", false )]
+	[InlineData( "--unidirectional-new-file", true )]
+	public async Task StartingFileWithMissingDirectory( string option, bool missingFirst ) {
+		using var fixture = new FileFixture();
+		var missing = System.IO.Path.Combine( fixture.Root, "missing" );
+		var present = fixture.Directory( "present" );
+		Directory.CreateDirectory( System.IO.Path.Combine( present, "z" ) );
+		File.WriteAllText( System.IO.Path.Combine( present, "a" ), "skip\n" );
+		File.WriteAllText( System.IO.Path.Combine( present, "z", "a" ), "value\n" );
+
+		var result = await RunAsync(
+			"-r", option, "-S", "z", missingFirst ? missing : present, missingFirst ? present : missing
+		);
+
+		Assert.Equal( 1, result.Status );
+		Assert.Equal( missingFirst ? $"0a1{Nl}> value{Nl}" : $"1d0{Nl}< value{Nl}", result.Output );
+		Assert.Empty( result.Error );
+	}
+
+	/// <summary>Each operand pair uses the same case policy and independently applies the starting file.</summary>
+	[Theory]
+	[InlineData( "--from-file" )]
+	[InlineData( "--to-file" )]
+	public async Task StartingFileAppliesToEachDirectoryPair( string option ) {
+		using var fixture = new FileFixture();
+		var reference = fixture.Directory( "reference" );
+		var first = fixture.Directory( "first" );
+		var second = fixture.Directory( "second" );
+		Directory.CreateDirectory( System.IO.Path.Combine( reference, "Z" ) );
+		foreach ( var directory in new[] { first, second } ) {
+			Directory.CreateDirectory( System.IO.Path.Combine( directory, "Z" ) );
+			File.WriteAllText( System.IO.Path.Combine( directory, "b" ), "skip\n" );
+			File.WriteAllText( System.IO.Path.Combine( directory, "Z", "a" ), "keep\n" );
+		}
+
+		var result = await RunAsync( "-r", "--ignore-file-name-case", "--starting-file=z", option, reference, first, second );
+
+		Assert.Equal( 1, result.Status );
+		Assert.Equal(
+			$"Only in {System.IO.Path.Combine( first, "Z" )}: a{Nl}Only in {System.IO.Path.Combine( second, "Z" )}: a{Nl}",
+			result.Output
+		);
+		Assert.Empty( result.Error );
+	}
+
 	/// <summary>New-file mode compares an absent operand as an empty file.</summary>
 	[Fact]
 	public async Task NewFileTreatsAbsentInputAsEmpty() {

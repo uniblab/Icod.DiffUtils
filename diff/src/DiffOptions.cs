@@ -68,7 +68,7 @@ internal sealed class DiffOptions {
 	public string? FromFile { get; set; }
 	/// <summary>Gets or sets the second fixed comparison source used by <c>--to-file</c>.</summary>
 	public string? ToFile { get; set; }
-	/// <summary>Gets or sets the directory entry at which comparison begins.</summary>
+	/// <summary>Gets or sets the inclusive starting name for the top level of each directory pair.</summary>
 	public string? StartingFile { get; set; }
 	/// <summary>Gets the repeated alternate header labels.</summary>
 	public List<string> Labels { get; } = new();

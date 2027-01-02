@@ -13,7 +13,7 @@ The same cases reproduced before and after the dependency upgrade on Linux x64. 
 | Same directories, with `*.tmp` followed by two spaces in the pattern file | Reports the difference (1) | Excludes the file (0) |
 | Same directories, with `*.tmp` on standard input and `-X -` | Tries to open a file named `-` (2 when absent) | Reads the pattern and excludes the file (0) |
 
-**Fix the false equality first.** [DiffCoordinator](../diff/src/DiffCoordinator.cs) applies `StartingFile` at every recursion depth. Restrict it to the top level of each comparison pair. Continue applying exclusions at every level. This is a `diff` policy fix and needs no new framework API.
+**Resolved after the audit.** [DiffCoordinator](../diff/src/DiffCoordinator.cs) now applies `-S` only at the top level of each directory pair. The `z/a` case returns 1. Exclusions still apply at every level. The other findings remain open.
 
 ## Recommended framework changes
 

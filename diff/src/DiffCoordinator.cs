@@ -60,22 +60,22 @@ internal sealed class DiffCoordinator {
 			this.context.CancellationToken.ThrowIfCancellationRequested();
 			var oldKind = GetPathKind( oldPath, this.options.NoDereference );
 			var newKind = GetPathKind( newPath, this.options.NoDereference );
-			if ( PathKind.Directory == oldKind && PathKind.Directory == newKind ) {
-				return await this.CompareDirectoriesAsync( oldPath, newPath, oldExists: true, newExists: true ).ConfigureAwait( false );
+			var oldIsDirectory = PathKind.Directory == oldKind;
+			var newIsDirectory = PathKind.Directory == newKind;
+			if ( ( oldIsDirectory && newIsDirectory )
+				|| ( newIsDirectory && PathKind.Missing == oldKind && ( this.options.NewFile || this.options.UnidirectionalNewFile ) )
+				|| ( oldIsDirectory && PathKind.Missing == newKind && this.options.NewFile ) ) {
+				return await this.CompareDirectoriesAsync(
+					oldPath, newPath, oldIsDirectory, newIsDirectory, this.options.StartingFile
+				).ConfigureAwait( false );
 			}
-			if ( PathKind.Missing == oldKind && PathKind.Directory == newKind && ( this.options.NewFile || this.options.UnidirectionalNewFile ) ) {
-				return await this.CompareDirectoriesAsync( oldPath, newPath, oldExists: false, newExists: true ).ConfigureAwait( false );
-			}
-			if ( PathKind.Directory == oldKind && PathKind.Missing == newKind && this.options.NewFile ) {
-				return await this.CompareDirectoriesAsync( oldPath, newPath, oldExists: true, newExists: false ).ConfigureAwait( false );
-			}
-			if ( PathKind.Directory == oldKind ) {
+			if ( oldIsDirectory ) {
 				if ( PathKind.StandardInput == newKind ) {
 					throw new DiffUsageException( "standard input cannot be compared to a directory" );
 				}
 				oldPath = System.IO.Path.Combine( oldPath, GetFileNameRequired( newPath ) );
 				oldKind = GetPathKind( oldPath, this.options.NoDereference );
-			} else if ( PathKind.Directory == newKind ) {
+			} else if ( newIsDirectory ) {
 				if ( PathKind.StandardInput == oldKind ) {
 					throw new DiffUsageException( "standard input cannot be compared to a directory" );
 				}
@@ -97,16 +97,19 @@ internal sealed class DiffCoordinator {
 		string oldDirectory,
 		string newDirectory,
 		bool oldExists,
-		bool newExists
+		bool newExists,
+		string? startingFile = null
 	) {
 		var comparer = this.options.IgnoreFileNameCase
 			? StringComparer.OrdinalIgnoreCase
 			: StringComparer.Ordinal;
 		var oldEntries = oldExists ? EnumerateDirectory( oldDirectory, comparer ) : new Dictionary<string, string>( comparer );
 		var newEntries = newExists ? EnumerateDirectory( newDirectory, comparer ) : new Dictionary<string, string>( comparer );
-		var names = oldEntries.Keys
-			.Concat( newEntries.Keys )
-			.Distinct( comparer )
+		var candidates = oldEntries.Keys.Concat( newEntries.Keys ).Distinct( comparer );
+		if ( null != startingFile ) {
+			candidates = candidates.Where( name => 0 <= comparer.Compare( name, startingFile ) );
+		}
+		var names = candidates
 			.Where( this.ShouldIncludeDirectoryEntry )
 			.OrderBy( name => name, comparer )
 			.ToArray();
@@ -317,12 +320,6 @@ internal sealed class DiffCoordinator {
 	}
 
 	private bool ShouldIncludeDirectoryEntry( string name ) {
-		if ( null != this.options.StartingFile ) {
-			var comparison = this.options.IgnoreFileNameCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-			if ( 0 > string.Compare( name, this.options.StartingFile, comparison ) ) {
-				return false;
-			}
-		}
 		foreach ( var pattern in this.options.ExcludePatterns ) {
 			if ( FileSystemName.MatchesSimpleExpression( pattern, name, this.options.IgnoreFileNameCase ) ) {
 				return false;

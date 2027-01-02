@@ -100,7 +100,9 @@ Binary inputs are detected unless `--text` is requested. Directory comparison, m
     Read exclusion patterns from FILE.
 
 -S, --starting-file=FILE
-    Start directory comparison with FILE.
+    Skip names that sort before FILE at the top level of each directory
+    pair. FILE need not exist. With -r, compare all entries in selected
+    subdirectories, subject to the usual -x and -X exclusions.
 
 --from-file=FILE
     Compare FILE to every operand.
