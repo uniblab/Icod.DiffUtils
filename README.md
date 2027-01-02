@@ -18,15 +18,40 @@ while general command-line and platform infrastructure is supplied by
 The goal is practical GNU Diffutils compatibility without shelling out to the
 host operating system's native Diffutils installation.
 
+## Install and run
+
+With the .NET 10 SDK installed, run these commands to install the tool and
+compare two files in unified format.
+
+```sh
+dotnet tool install --global Icod.DiffUtils
+diffutil --version
+diffutil diff -u before.txt after.txt
+```
+
+For an existing global installation, run `dotnet tool update --global Icod.DiffUtils`.
+The `diff` command returns 0 for equal files, 1 for differences and 2 for trouble.
+
+## What's new in 1.0.5
+
+- An unchanged line between two edits now keeps the edits separate. This
+  restores independent choices in `sdiff` and avoids false conflicts in `diff3`.
+- Recursive `diff` reports directory loops and continues comparing later entries.
+  `-S` applies only at the top level, and `-X -` reads exclusions from standard input.
+- `diff -y` and `sdiff` align wide characters, combining marks and tabs using
+  the same display widths.
+- `sdiff` gives each editor session a private workspace and cleans up after the
+  editor exits. Quitting a merge leaves the existing output file intact.
+
 ## Included commands
 
 | Command | Purpose |
 |---|---|
-| [`cmp`](cmp/README.md) | Compare two files byte by byte. |
-| [`diff`](diff/README.md) | Compare files or directories line by line and emit GNU-style difference formats. |
-| [`diff3`](diff3/README.md) | Compare three files and report, script, or merge three-way changes. |
-| [`sdiff`](sdiff/README.md) | Display side-by-side differences and optionally perform an interactive merge. |
-| [`diffutil`](diffutil/README.md) | Route `cmp`, `diff`, `diff3`, or `sdiff` through one installable .NET tool command. |
+| [`cmp`](https://github.com/uniblab/Icod.DiffUtils/blob/main/cmp/README.md) | Compare two files byte by byte. |
+| [`diff`](https://github.com/uniblab/Icod.DiffUtils/blob/main/diff/README.md) | Compare files or directories line by line and emit GNU-style difference formats. |
+| [`diff3`](https://github.com/uniblab/Icod.DiffUtils/blob/main/diff3/README.md) | Compare three files and report, script, or merge three-way changes. |
+| [`sdiff`](https://github.com/uniblab/Icod.DiffUtils/blob/main/sdiff/README.md) | Display side-by-side differences and optionally perform an interactive merge. |
+| [`diffutil`](https://github.com/uniblab/Icod.DiffUtils/blob/main/diffutil/README.md) | Route `cmp`, `diff`, `diff3`, or `sdiff` through one installable .NET tool command. |
 
 Each executable directory contains a dedicated man-page-style `README.md`
 describing its implemented command-line profile, exit statuses, platform
@@ -34,7 +59,7 @@ behavior, and relevant compatibility notes.
 
 ## Icod.DiffUtils.Shared
 
-[`Icod.DiffUtils.Shared`](Icod.DiffUtils.Shared/README.md) is the suite-specific
+[`Icod.DiffUtils.Shared`](https://github.com/uniblab/Icod.DiffUtils/blob/main/Icod.DiffUtils.Shared/README.md) is the suite-specific
 class library used by the Diffutils commands.
 
 It contains behavior genuinely shared by two or more tools, including:
@@ -58,8 +83,8 @@ and diagnostics. The four comparison commands also use its option parser and
 input streams. For directory comparisons, `diff` uses the framework's pathname
 matcher for `-x` and `-X`. For example, `diff -r -x 'item[0-9].tmp' old new`
 skips matching names at every depth. Use `-X -` to read one pattern per line
-from standard input. See the [exclusion options](diff/README.md#comparison-and-directory-selection)
-and [framework reuse audit](doc/CommandFramework-3.0.0-audit.md) for details.
+from standard input. See the [exclusion options](https://github.com/uniblab/Icod.DiffUtils/blob/main/diff/README.md#comparison-and-directory-selection)
+and [framework reuse audit](https://github.com/uniblab/Icod.DiffUtils/blob/main/doc/CommandFramework-3.0.0-audit.md) for details.
 
 For recursive comparisons, `diff` uses CommandFramework to enumerate each
 directory and identify the targets of followed links. If both sides lead
@@ -114,7 +139,7 @@ in-process three-way merge engine.
 
 `sdiff` displays differences side by side and lets you select or edit each
 region. With `-o FILE`, it stages the merge beside `FILE` and publishes the
-completed result in one step. See [merge output](sdiff/README.md#merge-output)
+completed result in one step. See [merge output](https://github.com/uniblab/Icod.DiffUtils/blob/main/sdiff/README.md#merge-output)
 for permissions, link handling and failure behavior.
 
 See each command's own README for its exact implemented option set.
@@ -166,7 +191,7 @@ publishes packages to NuGet.org and GitHub Packages, writes SHA-256 checksums,
 and creates the GitHub Release only after all applicable publication and archive
 jobs succeed.
 
-See [`packaging/README.md`](packaging/README.md) for distribution verification
+See [`packaging/README.md`](https://github.com/uniblab/Icod.DiffUtils/blob/main/packaging/README.md) for distribution verification
 and release instructions.
 
 ## Building
@@ -204,10 +229,9 @@ The solution defines `Debug`, `Staging`, and `Release` configurations.
 ## Versioning
 
 Repository versioning is centralized in the root
-[`Directory.Build.props`](Directory.Build.props). `VersionPrefix` is the single
-authoritative release-version literal; `Version`, `PackageVersion`,
-`AssemblyVersion`, and `FileVersion` are derived from it for all production
-projects. Both NuGet packages share the same release version.
+[`Directory.Build.props`](https://github.com/uniblab/Icod.DiffUtils/blob/main/Directory.Build.props). `VersionPrefix` is the single
+source for `Version`, `PackageVersion`, `AssemblyVersion` and `FileVersion`
+across all production projects. Both NuGet packages share the same release version.
 
 All five commands report the full release version with `--version`, whether
 run directly or through `diffutil`.
@@ -262,17 +286,17 @@ Every executable, including `diffutil`, has a dedicated `README.md` intended to
 function much like a manual page.
 
 For the reusable comparison and merge architecture, see
-[`Icod.DiffUtils.Shared/README.md`](Icod.DiffUtils.Shared/README.md).
+[`Icod.DiffUtils.Shared/README.md`](https://github.com/uniblab/Icod.DiffUtils/blob/main/Icod.DiffUtils.Shared/README.md).
 
 ## Licensing
 
 The executable tools in this repository use the repository
-[`LICENSE`](LICENSE), with command-specific licensing notices included alongside
+[`LICENSE`](https://github.com/uniblab/Icod.DiffUtils/blob/main/LICENSE), with command-specific licensing notices included alongside
 the individual tools.
 
 `Icod.DiffUtils.Shared` has its own licensing terms and declares
 `LGPL-3.0-or-later`; see
-[`Icod.DiffUtils.Shared/LICENSE`](Icod.DiffUtils.Shared/LICENSE) for the
+[`Icod.DiffUtils.Shared/LICENSE`](https://github.com/uniblab/Icod.DiffUtils/blob/main/Icod.DiffUtils.Shared/LICENSE) for the
 complete license applicable to the reusable library.
 
 ## Upstream inspiration and authorship
