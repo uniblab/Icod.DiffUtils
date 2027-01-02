@@ -324,6 +324,7 @@ public sealed class CommandTests {
 	[InlineData( "replace", 1 )]
 	[InlineData( "fail", 2 )]
 	[InlineData( "cancel", 130 )]
+	[InlineData( "cancel-held", 130 )]
 	public async Task EditorWorkspaceIsRemovedAfterEachOutcome( string action, int expectedStatus ) {
 		using var fixture = new FileFixture();
 		var left = fixture.Write( "left", "café\r\nlast" );
@@ -344,12 +345,23 @@ public sealed class CommandTests {
 				error,
 				cancellation.Token
 			);
-			if ( "cancel" == action ) {
-				// Cancel only after the child has replaced the file and opened it exclusively.
+			if ( action is "cancel" or "cancel-held" ) {
+				// The child publishes its report only after opening the replacement.
 				while ( !File.Exists( report ) && !merge.IsCompleted ) {
 					await Task.Delay( 20 );
 				}
+				// Hold a second handle without delete sharing through the first cleanup pass.
+				using var reader = "cancel-held" == action && !merge.IsCompleted
+					? File.OpenRead( File.ReadAllLines( report )[0] )
+					: null;
 				cancellation.Cancel();
+				if ( null != reader ) {
+					// Removing the editor's backup signals that recursive cleanup has started.
+					using var timeout = new CancellationTokenSource( TimeSpan.FromSeconds( 10 ) );
+					while ( File.Exists( reader.Name + "~" ) && !merge.IsCompleted ) {
+						await Task.Delay( 10, timeout.Token );
+					}
+				}
 			}
 			Assert.Equal( expectedStatus, await merge );
 		} finally {

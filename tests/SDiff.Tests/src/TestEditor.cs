@@ -42,10 +42,11 @@ internal static class TestEditor {
 			File.Move( path, path + "~" );
 		}
 		await File.WriteAllTextAsync( path, "edited\nend" );
-		using var handle = File.Open( path, FileMode.Open, FileAccess.Read, FileShare.None );
+		var sharing = "cancel-held" == action ? FileShare.Read : FileShare.None;
+		using var handle = File.Open( path, FileMode.Open, FileAccess.Read, sharing );
 		await File.WriteAllLinesAsync( report + ".tmp", new[] { path, sharedAccess.ToString() } );
 		File.Move( report + ".tmp", report );
-		if ( "cancel" == action ) {
+		if ( action is "cancel" or "cancel-held" ) {
 			await Task.Delay( TimeSpan.FromMinutes( 1 ) );
 			return 1;
 		}
