@@ -110,7 +110,7 @@ public static class Command {
 				throw new DiffUsageException( "--paginate is not supported; run diff output through pr explicitly" );
 			}
 
-			var options = await CreateOptionsAsync( parsed, context.CancellationToken ).ConfigureAwait( false );
+			var options = await CreateOptionsAsync( parsed, context ).ConfigureAwait( false );
 			var pairs = CreateComparisonPairs( parsed, options );
 			var coordinator = new DiffCoordinator( options, context );
 			var status = ComparisonStatus.Equal;
@@ -198,7 +198,8 @@ public static class Command {
 			or NotSupportedException;
 	}
 
-	private static async Task<DiffOptions> CreateOptionsAsync( OptionParseResult parsed, CancellationToken cancellationToken ) {
+	private static async Task<DiffOptions> CreateOptionsAsync( OptionParseResult parsed, CommandContext context ) {
+		var cancellationToken = context.CancellationToken;
 		var options = new DiffOptions {
 			ReportIdenticalFiles = parsed.HasOption( "report-identical-files" ),
 			Recursive = parsed.HasOption( "recursive" ),
@@ -226,19 +227,6 @@ public static class Command {
 		if ( 2 < options.Labels.Count ) {
 			throw new DiffUsageException( "too many file label options" );
 		}
-		foreach ( var occurrence in parsed.GetOccurrences( "exclude" ) ) {
-			options.ExcludePatterns.Add( occurrence.Value! );
-		}
-		foreach ( var occurrence in parsed.GetOccurrences( "exclude-from" ) ) {
-			var lines = await File.ReadAllLinesAsync( occurrence.Value!, cancellationToken ).ConfigureAwait( false );
-			options.ExcludePatterns.AddRange( lines.Where( line => 0 < line.Length ) );
-		}
-
-		options.IgnoreFileNameCase = ResolveBooleanOption(
-			parsed,
-			"ignore-file-name-case",
-			"no-ignore-file-name-case"
-		);
 		options.TabSize = ParsePositiveInt( parsed.GetLastValue( "tabsize" ) ?? "8", "tab size" );
 		options.Width = ParsePositiveInt( parsed.GetLastValue( "width" ) ?? "130", "width" );
 		_ = ParseNonNegativeInt( parsed.GetLastValue( "horizon-lines" ) ?? "0", "horizon lines" );
@@ -255,6 +243,18 @@ public static class Command {
 		var explicitOutputStyle = false;
 		foreach ( var occurrence in parsed.Options ) {
 			switch ( occurrence.Definition.Key ) {
+				case "ignore-file-name-case":
+					options.IgnoreFileNameCase = true;
+					break;
+				case "no-ignore-file-name-case":
+					options.IgnoreFileNameCase = false;
+					break;
+				case "exclude":
+					options.AddExclusion( occurrence.Value! );
+					break;
+				case "exclude-from":
+					await ReadExclusionsAsync( occurrence.Value!, options, context ).ConfigureAwait( false );
+					break;
 				case "normal":
 					options.OutputStyle = DiffOutputStyle.Normal;
 					explicitOutputStyle = true;
@@ -359,16 +359,15 @@ public static class Command {
 			: parsed.Operands.Select( operand => (operand, options.ToFile!) ).ToArray();
 	}
 
-	private static bool ResolveBooleanOption( OptionParseResult parsed, string trueKey, string falseKey ) {
-		bool value = false;
-		foreach ( var occurrence in parsed.Options ) {
-			if ( string.Equals( occurrence.Definition.Key, trueKey, StringComparison.Ordinal ) ) {
-				value = true;
-			} else if ( string.Equals( occurrence.Definition.Key, falseKey, StringComparison.Ordinal ) ) {
-				value = false;
-			}
+	private static async Task ReadExclusionsAsync( string path, DiffOptions options, CommandContext context ) {
+		context.CancellationToken.ThrowIfCancellationRequested();
+		if ( 0 == path.Length || path.Contains( '\0' ) ) {
+			throw new DiffUsageException( "invalid file name for --exclude-from" );
 		}
-		return value;
+		await using var source = InputSource.OpenText( new InputOperand( path ), context );
+		while ( await source.TextReader!.ReadLineAsync( context.CancellationToken ).ConfigureAwait( false ) is { } line ) {
+			options.AddExclusion( line.TrimEnd() );
+		}
 	}
 
 	private static int ParsePositiveInt( string value, string description ) {
@@ -415,6 +414,8 @@ public static class Command {
 			"  -F, --show-function-line=RE   show the most recent line matching RE",
 			"      --label=LABEL             replace a file name and timestamp in headers",
 			"  -r, --recursive               recursively compare subdirectories",
+			"  -x, --exclude=PATTERN         skip directory entries matching PATTERN",
+			"  -X, --exclude-from=FILE       read patterns from FILE (use - for standard input)",
 			"  -S, --starting-file=FILE      start at FILE in each top-level directory",
 			"  -N, --new-file                treat absent files as empty",
 			"  -i, --ignore-case             ignore case differences",

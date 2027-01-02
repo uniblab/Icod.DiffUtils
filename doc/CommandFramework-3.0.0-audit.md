@@ -13,7 +13,7 @@ The same cases reproduced before and after the dependency upgrade on Linux x64. 
 | Same directories, with `*.tmp` followed by two spaces in the pattern file | Reports the difference (1) | Excludes the file (0) |
 | Same directories, with `*.tmp` on standard input and `-X -` | Tries to open a file named `-` (2 when absent) | Reads the pattern and excludes the file (0) |
 
-**Resolved after the audit.** [DiffCoordinator](../diff/src/DiffCoordinator.cs) now applies `-S` only at the top level of each directory pair. The `z/a` case returns 1. Exclusions still apply at every level. The other findings remain open.
+**Resolved after the audit.** [DiffCoordinator](../diff/src/DiffCoordinator.cs) now applies `-S` only at the top level of each directory pair. The `z/a` case returns 1. The three exclusion cases now return 0. Exclusions still apply at every level.
 
 ## Recommended framework changes
 
@@ -25,11 +25,11 @@ The original editor wrote the initial merge text to a GUID-named file in the sys
 
 ### 2. Use framework inputs and pathname matching for diff exclusions
 
-[Command.CreateOptionsAsync](../diff/src/Command.cs) uses `File.ReadAllLinesAsync`. Pass the command context through and use `InputSource.OpenText` with an `InputOperand` to support `-X -` without closing standard input. Trim trailing whitespace and skip empty lines in pattern files. Preserve literal `-x` arguments.
+**Resolved after the audit.** [Command](../diff/src/Command.cs) uses `InputSource.OpenText` with an `InputOperand` for each `-X`. It borrows standard input for `-X -`, trims trailing whitespace and skips blank lines. Direct `-x` arguments keep their whitespace.
 
-[DiffCoordinator.ShouldIncludeDirectoryEntry](../diff/src/DiffCoordinator.cs) uses `FileSystemName.MatchesSimpleExpression`. The framework's [segment matcher](https://github.com/uniblab/Icod.CommandFramework/blob/v3.0.0/src/FileSystem/Traversal/PathnamePatternMatcher.cs) matched `item[0-9].tmp` and negated ranges in local checks. Set `LeadingPeriodPolicy.WildcardMayMatch` and explicit case sensitivity. Test quoted metacharacters, malformed brackets and separators, which the segment API rejects. Parse once per pattern where possible.
+[DiffOptions](../diff/src/DiffOptions.cs) parses each base-name pattern once with [PathnamePattern](https://github.com/uniblab/Icod.CommandFramework/blob/v3.0.0/src/FileSystem/Traversal/PathnamePattern.cs). Wildcards can match leading periods. Each exclusion retains its case setting, so [DiffCoordinator](../diff/src/DiffCoordinator.cs) filters each side before pairing names. [Command tests](../tests/Diff.Tests/src/CommandTests.cs) cover ranges, negation, quoting, unmatched brackets, separators, option order and input ownership.
 
-One gap remains. The framework did not match `item[[:digit:]].tmp` against `item7.tmp`, while GNU diff did. Track named classes separately. Exclusions use shell patterns, so the BRE provider for `-I` and `-F` is unsuitable.
+**Matcher follow-up.** With `LC_ALL=C`, GNU diff 3.10 matched `item[[:digit:]].tmp` against `item7.tmp` and rejected `item[9-0].tmp` for the same name. CommandFramework 3.0.0 gave the opposite results. Track named classes and reversed ranges in the framework's shell matcher. Keep BRE matching separate.
 
 ### 3. Share one output writer for both sdiff merge paths
 
@@ -52,4 +52,4 @@ Use `IReadOnlyFileSystemProvider.ObserveAsync` and `EnumerateDirectoryAsync` for
 - All five entry points already use `CommandContext.CreateConsole`. The comparison commands use `OptionParser`, `OptionDiagnosticFormatter` and [ComparisonInput](../Icod.DiffUtils.Shared/src/ComparisonInput.cs). Keep the router's command selection and child program names.
 - [cmp](../cmp/src/Command.cs) already uses `StreamOperations.SkipAsync`. Its two buffers handle unequal short reads, limits and early termination. `ReadAtMostAsync` allocates and tries to fill the requested count.
 - [ComparisonDocumentReader](../Icod.DiffUtils.Shared/src/Lines/ComparisonDocumentReader.cs) retains whole-file bytes alongside decoded lines, NUL detection and final-line state. A streaming reader alone cannot satisfy that contract. Benchmark any change against malformed UTF-8 and peak memory.
-- Keep edit scripts, hunks, comparison statuses, three-way alignment and [diff3 output policy](../diff3/src/Diff3OutputWriter.cs) in DiffUtils. Keep GNU BRE matching in Icod.Expressions 1.0.0.
+- Keep edit scripts, hunks, comparison statuses, three-way alignment and [diff3 output policy](../diff3/src/Diff3OutputWriter.cs) in DiffUtils. The current GNU BRE dependency is Icod.Expressions 1.0.1.

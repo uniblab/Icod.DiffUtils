@@ -277,6 +277,151 @@ public sealed class CommandTests {
 		Assert.Contains( "> new", result.Output, StringComparison.Ordinal );
 	}
 
+	/// <summary>Both exclusion sources match whole entry names, including leading periods.</summary>
+	[Theory]
+	[InlineData( "item[0-9].tmp", "item7.tmp", true )]
+	[InlineData( "item[!0-6].tmp", "item7.tmp", true )]
+	[InlineData( "item[!0-9].tmp", "item7.tmp", false )]
+	[InlineData( "item?.tmp", "item12.tmp", false )]
+	[InlineData( "*.tmp", ".hidden.tmp", true )]
+	[InlineData( "*.tmp", "ITEM.TMP", false )]
+	[InlineData( "item[[]7].tmp", "item[7].tmp", true )]
+	[InlineData( "item[7", "item[7", true )]
+	[InlineData( "item[7", "item7", false )]
+	[InlineData( "./*.tmp", "item7.tmp", false )]
+	[InlineData( "item7.tmp/", "item7.tmp", false )]
+	[InlineData( "**/*.tmp", "item7.tmp", false )]
+	public async Task ExclusionsMatchEntryNames( string pattern, string name, bool excluded ) {
+		using var fixture = new FileFixture();
+		var left = fixture.Directory( "left" );
+		var right = fixture.Directory( "right" );
+		File.WriteAllText( System.IO.Path.Combine( left, name ), "old\n" );
+		var patterns = fixture.Write( "patterns", pattern );
+
+		var direct = await RunAsync( "-x", pattern, left, right );
+		var fromFile = await RunAsync( "--exclude-from", patterns, left, right );
+
+		Assert.Equal( excluded ? 0 : 1, direct.Status );
+		Assert.Equal( excluded ? string.Empty : $"Only in {left}: {name}{Nl}", direct.Output );
+		Assert.Empty( direct.Error );
+		Assert.Equal( direct, fromFile );
+	}
+
+	/// <summary>Backslash quotes a bracket on Unix and separates path components on Windows.</summary>
+	[Fact]
+	public async Task ExclusionBackslashFollowsHostPathSyntax() {
+		using var fixture = new FileFixture();
+		var left = fixture.Directory( "left" );
+		var right = fixture.Directory( "right" );
+		File.WriteAllText( System.IO.Path.Combine( left, "item[7]" ), "old\n" );
+
+		var result = await RunAsync( "-x", @"item\[7]", left, right );
+
+		Assert.Equal( OperatingSystem.IsWindows() ? 1 : 0, result.Status );
+		Assert.Empty( result.Error );
+	}
+
+	/// <summary>Only pattern files discard trailing whitespace. Leading whitespace remains significant.</summary>
+	[Fact]
+	public async Task PatternFilesTrimOnlyLineEndsAndSkipBlanks() {
+		using var fixture = new FileFixture();
+		var left = fixture.Directory( "left" );
+		var right = fixture.Directory( "right" );
+		File.WriteAllText( System.IO.Path.Combine( left, "keep" ), "old\n" );
+		File.WriteAllText( System.IO.Path.Combine( right, "item7.tmp" ), "new\n" );
+		var patterns = fixture.Write( "patterns", " \t\r\n\n keep\nitem[0-9].tmp \t" );
+
+		var result = await RunAsync( "--exclude=keep ", "-X", patterns, left, right );
+
+		Assert.Equal( 1, result.Status );
+		Assert.Equal( $"Only in {left}: keep{Nl}", result.Output );
+		Assert.Empty( result.Error );
+	}
+
+	/// <summary>Files, arguments and borrowed standard input contribute exclusions at every depth.</summary>
+	[Fact]
+	public async Task ExclusionsCombineWithoutClosingStandardInput() {
+		using var fixture = new FileFixture();
+		var left = fixture.Directory( "left" );
+		var right = fixture.Directory( "right" );
+		fixture.Directory( System.IO.Path.Combine( "left", "cache1" ) );
+		fixture.Directory( System.IO.Path.Combine( "left", "nested" ) );
+		fixture.Directory( System.IO.Path.Combine( "right", "nested" ) );
+		File.WriteAllText( System.IO.Path.Combine( left, "nested", "item7.tmp" ), "old\n" );
+		File.WriteAllText( System.IO.Path.Combine( right, "nested", ".hidden" ), "new\n" );
+		var patterns = fixture.Write( "patterns", ".hid*\n" );
+		using var input = new StringReader( "\r\nitem[0-9].tmp \t\r\n" );
+		using var output = new StringWriter();
+		using var error = new StringWriter();
+
+		var status = await Command.RunAsync(
+			new[] { "-r", "-X", "-", "-x", "cache?", "-X", patterns, "--exclude-from=-", left, right },
+			input, output, error
+		);
+
+		Assert.Equal( 0, status );
+		Assert.Empty( output.ToString() );
+		Assert.Empty( error.ToString() );
+		Assert.Equal( -1, input.Peek() );
+	}
+
+	/// <summary>Each pattern keeps the case policy active when it was read, before directory pairing.</summary>
+	[Theory]
+	[InlineData( "-x", "-X" )]
+	[InlineData( "-X", "-x" )]
+	public async Task ExclusionsUseCasePolicyInOptionOrder( string first, string second ) {
+		using var fixture = new FileFixture();
+		var left = fixture.Directory( "left" );
+		var right = fixture.Directory( "right" );
+		File.WriteAllText( System.IO.Path.Combine( left, "item.tmp" ), "old\n" );
+		File.WriteAllText( System.IO.Path.Combine( right, "ITEM.TMP" ), "old\n" );
+		File.WriteAllText( System.IO.Path.Combine( right, "other.LOG" ), "new\n" );
+		var sensitive = "-x" == first ? "*.tmp" : fixture.Write( "sensitive", "*.tmp\n" );
+		var insensitive = "-x" == second ? "*.log" : fixture.Write( "insensitive", "*.log\n" );
+
+		var result = await RunAsync( first, sensitive, "--ignore-file-name-case", second, insensitive, left, right );
+		var reset = await RunAsync(
+			first, sensitive, "--ignore-file-name-case", second, insensitive, "--no-ignore-file-name-case", left, right
+		);
+
+		Assert.Equal( 1, result.Status );
+		Assert.Equal( $"Only in {right}: ITEM.TMP{Nl}", result.Output );
+		Assert.Empty( result.Error );
+		Assert.Equal( result, reset );
+	}
+
+	/// <summary>Invalid pattern-file operands report trouble before comparing the directories.</summary>
+	[Theory]
+	[InlineData( true )]
+	[InlineData( false )]
+	public async Task InvalidExclusionFileReportsTrouble( bool empty ) {
+		using var fixture = new FileFixture();
+		var path = empty ? string.Empty : System.IO.Path.Combine( fixture.Root, "missing" );
+
+		var result = await RunAsync( "-X", path, fixture.Root, fixture.Root );
+
+		Assert.Equal( 2, result.Status );
+		Assert.Empty( result.Output );
+		Assert.Contains( "diff:", result.Error, StringComparison.Ordinal );
+	}
+
+	/// <summary>Cancellation takes precedence over opening a missing exclusion file.</summary>
+	[Fact]
+	public async Task CanceledExclusionReadDoesNotOpenFile() {
+		using var fixture = new FileFixture();
+		var missing = System.IO.Path.Combine( fixture.Root, "missing" );
+		using var error = new StringWriter();
+
+		var status = await Command.RunAsync(
+			new[] { "-X", missing, fixture.Root, fixture.Root },
+			stderr: error,
+			cancellationToken: new CancellationToken( canceled: true )
+		);
+
+		Assert.Equal( 130, status );
+		Assert.Empty( error.ToString() );
+	}
+
 	/// <summary>The first selected directory includes children whose names precede the starting file.</summary>
 	[Fact]
 	public async Task StartingFileOnlyFiltersTopLevelEntries() {
@@ -419,6 +564,8 @@ public sealed class CommandTests {
 	/// <summary>Help and version are successful terminal actions.</summary>
 	[Theory]
 	[InlineData( "--help", "Usage: diff" )]
+	[InlineData( "--help", "--exclude=PATTERN" )]
+	[InlineData( "--help", "--exclude-from=FILE" )]
 	[InlineData( "--version", "diff (Icod.DiffUtils)" )]
 	public async Task ReportsHelpAndVersion( string option, string expected ) {
 		var result = await RunAsync( option );

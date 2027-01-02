@@ -21,7 +21,6 @@
 
 namespace Icod.DiffUtils.Diff;
 
-using System.IO.Enumeration;
 using Icod.CommandFramework.Diagnostics;
 using Icod.DiffUtils.Shared;
 using Icod.DiffUtils.Shared.Edits;
@@ -103,16 +102,13 @@ internal sealed class DiffCoordinator {
 		var comparer = this.options.IgnoreFileNameCase
 			? StringComparer.OrdinalIgnoreCase
 			: StringComparer.Ordinal;
-		var oldEntries = oldExists ? EnumerateDirectory( oldDirectory, comparer ) : new Dictionary<string, string>( comparer );
-		var newEntries = newExists ? EnumerateDirectory( newDirectory, comparer ) : new Dictionary<string, string>( comparer );
+		var oldEntries = oldExists ? this.EnumerateDirectory( oldDirectory, comparer ) : new Dictionary<string, string>( comparer );
+		var newEntries = newExists ? this.EnumerateDirectory( newDirectory, comparer ) : new Dictionary<string, string>( comparer );
 		var candidates = oldEntries.Keys.Concat( newEntries.Keys ).Distinct( comparer );
 		if ( null != startingFile ) {
 			candidates = candidates.Where( name => 0 <= comparer.Compare( name, startingFile ) );
 		}
-		var names = candidates
-			.Where( this.ShouldIncludeDirectoryEntry )
-			.OrderBy( name => name, comparer )
-			.ToArray();
+		var names = candidates.OrderBy( name => name, comparer ).ToArray();
 		var status = ComparisonStatus.Equal;
 		foreach ( var name in names ) {
 			this.context.CancellationToken.ThrowIfCancellationRequested();
@@ -321,17 +317,22 @@ internal sealed class DiffCoordinator {
 
 	private bool ShouldIncludeDirectoryEntry( string name ) {
 		foreach ( var pattern in this.options.ExcludePatterns ) {
-			if ( FileSystemName.MatchesSimpleExpression( pattern, name, this.options.IgnoreFileNameCase ) ) {
+			if ( pattern.IsMatch( name ) ) {
 				return false;
 			}
 		}
 		return true;
 	}
 
-	private static Dictionary<string, string> EnumerateDirectory( string directory, StringComparer comparer ) {
+	private Dictionary<string, string> EnumerateDirectory( string directory, StringComparer comparer ) {
 		var result = new Dictionary<string, string>( comparer );
 		foreach ( var path in Directory.EnumerateFileSystemEntries( directory ) ) {
+			this.context.CancellationToken.ThrowIfCancellationRequested();
 			var name = GetFileNameRequired( path );
+			// Exclusions may distinguish names that the final pairing policy considers equal.
+			if ( !this.ShouldIncludeDirectoryEntry( name ) ) {
+				continue;
+			}
 			if ( !result.TryAdd( name, path ) ) {
 				throw new IOException( $"{directory}: duplicate entry name under the selected case policy: {name}" );
 			}
