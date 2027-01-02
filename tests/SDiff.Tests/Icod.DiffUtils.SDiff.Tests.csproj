@@ -28,6 +28,8 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 		<IsPackable>false</IsPackable>
 		<IsTestProject>true</IsTestProject>
+		<!-- The test assembly also runs as the external editor in the process tests. -->
+		<GenerateProgramFile>false</GenerateProgramFile>
 		<AssemblyName>Icod.DiffUtils.SDiff.Tests</AssemblyName>
 		<RootNamespace>Icod.DiffUtils.SDiff.Tests</RootNamespace>
 	</PropertyGroup>

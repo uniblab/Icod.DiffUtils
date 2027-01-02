@@ -86,6 +86,8 @@ A single input may be `-` to read standard input in display mode. Interactive me
 
 When `--output=FILE` is selected, `sdiff` presents differing regions and accepts the command choices implemented by the managed merge engine, including choosing the left or right region, combining regions in either order, editing a region, and quitting the merge. The output file is written transactionally so an incomplete merge does not silently replace the destination.
 
+The edit commands (`e`, `el`, `er`, `e1`, `e2`, `eb` and `ed`) run `EDITOR`, defaulting to `ed`. Each edit uses a private directory under the system temporary directory. On Unix, the directory and initial file request permissions `0700` and `0600` respectively. The editor can save in place or replace the file by renaming it. After each edit, `sdiff` attempts to remove the directory and any backups the editor left inside it, including on failure or cancellation.
+
 ## EXIT STATUS
 
 ```text
