@@ -19,9 +19,9 @@ The same cases reproduced before and after the dependency upgrade on Linux x64. 
 
 ### 1. Give the sdiff editor a private workspace
 
-[ProcessSDiffEditor](../sdiff/src/ProcessSDiffEditor.cs) writes the initial merge text to a GUID-named file in the system temporary directory. With a Linux umask of `022`, a test editor observed mode `0644`. In the same environment, [TemporaryWorkspace](https://github.com/uniblab/Icod.CommandFramework/blob/v3.0.0/src/Temporary/TemporaryWorkspace.cs) created a `0700` directory and a `0600` file.
+The original editor wrote the initial merge text to a GUID-named file in the system temporary directory. With a Linux umask of `022`, a test editor observed mode `0644` and left a backup behind.
 
-Use `Create` and `CreateFile`, then open the owned file for writing. The current `FileMode.CreateNew` would fail on an already created file. Close the writer before launching the editor and reopen by name after it exits. Keep editor argument parsing, process cancellation and line endings in `sdiff`. Cover editor replacement by rename, backup files left behind, failure and cancellation. Workspace disposal can throw, so preserve the original failure.
+**Resolved after the audit.** [ProcessSDiffEditor](../sdiff/src/ProcessSDiffEditor.cs) now uses a separate [TemporaryWorkspace](https://github.com/uniblab/Icod.CommandFramework/blob/v3.0.0/src/Temporary/TemporaryWorkspace.cs) for each edit. The same check observed a `0700` directory and a `0600` file, with no backup remaining. [Process tests](../tests/SDiff.Tests/src/CommandTests.cs) cover in-place saves, replacement by rename, editor failure and cancellation. The final merge output still uses a sibling file as described in item 3.
 
 ### 2. Use framework inputs and pathname matching for diff exclusions
 

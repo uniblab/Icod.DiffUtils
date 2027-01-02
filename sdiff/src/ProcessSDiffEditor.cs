@@ -24,6 +24,7 @@ namespace Icod.DiffUtils.SDiff;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text;
+using Icod.CommandFramework.Temporary;
 using Icod.DiffUtils.Shared.Lines;
 
 /// <summary>Invokes <c>EDITOR</c>, or <c>ed</c> when unset, without shell interpolation.</summary>
@@ -35,8 +36,9 @@ public sealed class ProcessSDiffEditor : ISDiffEditor {
 	) {
 		ArgumentNullException.ThrowIfNull( initialContent );
 		cancellationToken.ThrowIfCancellationRequested();
-		var path = System.IO.Path.Combine( System.IO.Path.GetTempPath(), $"sdiff-{Guid.NewGuid():N}.tmp" );
+		var workspace = CreateWorkspace( cancellationToken );
 		try {
+			var path = workspace.CreateFile( "sdiff-XXXXXXXX.tmp", cancellationToken );
 			await WriteLinesAsync( path, initialContent, cancellationToken ).ConfigureAwait( false );
 			var commandLine = Environment.GetEnvironmentVariable( "EDITOR" );
 			if ( string.IsNullOrWhiteSpace( commandLine ) ) {
@@ -68,6 +70,8 @@ public sealed class ProcessSDiffEditor : ISDiffEditor {
 				try {
 					if ( !process.HasExited ) {
 						process.Kill( entireProcessTree: true );
+						// Wait for the editor to release its file handles before cleanup.
+						await process.WaitForExitAsync( CancellationToken.None ).ConfigureAwait( false );
 					}
 				} catch ( InvalidOperationException ) {
 					// The editor exited between the state check and termination request.
@@ -92,13 +96,30 @@ public sealed class ProcessSDiffEditor : ISDiffEditor {
 			var document = await ComparisonDocumentReader.ReadAsync( source, cancellationToken ).ConfigureAwait( false );
 			return document.Lines;
 		} finally {
-			try {
-				File.Delete( path );
-			} catch ( IOException ) {
-				// Best-effort cleanup must not mask the editor result.
-			} catch ( UnauthorizedAccessException ) {
-				// Best-effort cleanup must not mask the editor result.
-			}
+			CleanUpWorkspace( workspace );
+		}
+	}
+
+	private static TemporaryWorkspace CreateWorkspace( CancellationToken cancellationToken ) {
+		try {
+			return TemporaryWorkspace.Create( directoryTemplate: "sdiff.XXXXXXXX", cancellationToken: cancellationToken );
+		} catch ( ArgumentException exception ) when ( "parentDirectory" == exception.ParamName ) {
+			// A missing host temporary directory is an operational failure.
+			throw new IOException( $"cannot create editor workspace in '{System.IO.Path.GetTempPath()}'", exception );
+		}
+	}
+
+	private static void CleanUpWorkspace( TemporaryWorkspace workspace ) {
+		try {
+			workspace.Dispose();
+			return;
+		} catch ( IOException ) {
+			// Editors can leave backups and swap files that the workspace did not create.
+		}
+		try {
+			Directory.Delete( workspace.RootPath, recursive: true );
+		} catch ( Exception exception ) when ( Command.IsOperationalException( exception ) ) {
+			// Best-effort cleanup must not mask the editor result or cancellation.
 		}
 	}
 
@@ -109,7 +130,7 @@ public sealed class ProcessSDiffEditor : ISDiffEditor {
 	) {
 		await using var stream = new FileStream(
 			path,
-			FileMode.CreateNew,
+			FileMode.Open,
 			FileAccess.Write,
 			FileShare.None,
 			65536,

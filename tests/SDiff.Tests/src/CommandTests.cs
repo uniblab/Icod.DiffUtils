@@ -26,7 +26,13 @@ using Icod.DiffUtils.SDiff;
 using Icod.DiffUtils.Shared.Lines;
 using Xunit;
 
+/// <summary>Isolates changes to the process-wide EDITOR setting.</summary>
+[CollectionDefinition( nameof( EditorEnvironment ), DisableParallelization = true )]
+public sealed class EditorEnvironment {
+}
+
 /// <summary>Exercises GNU-compatible <c>sdiff</c> comparison and merge behavior.</summary>
+[Collection( nameof( EditorEnvironment ) )]
 public sealed class CommandTests {
 	private static readonly string Nl = Environment.NewLine;
 
@@ -297,6 +303,61 @@ public sealed class CommandTests {
 		Assert.Equal( 2, result.Status );
 		Assert.Contains( "editor failed", result.Error, StringComparison.Ordinal );
 		Assert.Equal( "original\n", File.ReadAllText( output ).Replace( "\r\n", "\n", StringComparison.Ordinal ) );
+	}
+
+	/// <summary>Real editor processes get private fragments and leave no workspaces or backups behind.</summary>
+	[Theory]
+	[InlineData( "in-place", 1 )]
+	[InlineData( "replace", 1 )]
+	[InlineData( "fail", 2 )]
+	[InlineData( "cancel", 130 )]
+	public async Task EditorWorkspaceIsRemovedAfterEachOutcome( string action, int expectedStatus ) {
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", "café\r\nlast" );
+		var right = fixture.Write( "right", "other\n" );
+		var output = fixture.Write( "merged", "original" );
+		var report = fixture.PathFor( "editor report" );
+		var dotnet = Environment.GetEnvironmentVariable( "DOTNET_HOST_PATH" ) ?? "dotnet";
+		var editor = $"\"{dotnet}\" \"{typeof( TestEditor ).Assembly.Location}\" {action} \"{report}\"";
+		var previous = Environment.GetEnvironmentVariable( "EDITOR" );
+		using var cancellation = new CancellationTokenSource( TimeSpan.FromSeconds( 30 ) );
+		using var error = new StringWriter();
+		try {
+			Environment.SetEnvironmentVariable( "EDITOR", editor );
+			var merge = Command.RunAsync(
+				new[] { "-o", output, left, right },
+				new StringReader( "el\n" ),
+				TextWriter.Null,
+				error,
+				cancellation.Token
+			);
+			if ( "cancel" == action ) {
+				// Cancel only after the child has replaced the file and opened it exclusively.
+				while ( !File.Exists( report ) && !merge.IsCompleted ) {
+					await Task.Delay( 20 );
+				}
+				cancellation.Cancel();
+			}
+			Assert.Equal( expectedStatus, await merge );
+		} finally {
+			Environment.SetEnvironmentVariable( "EDITOR", previous );
+		}
+
+		if ( "fail" == action ) {
+			Assert.EndsWith( $"editor exited with status 7{Nl}", error.ToString(), StringComparison.Ordinal );
+		} else {
+			Assert.Empty( error.ToString() );
+		}
+		Assert.Equal( 1 == expectedStatus ? $"edited{Nl}end" : "original", File.ReadAllText( output ) );
+		Assert.Equal( File.ReadAllBytes( left ), File.ReadAllBytes( report + ".initial" ) );
+		var observations = File.ReadAllLines( report );
+		var path = observations[0];
+		if ( !OperatingSystem.IsWindows() ) {
+			Assert.Equal( nameof( UnixFileMode.None ), observations[1] );
+		}
+		Assert.False( File.Exists( path ) );
+		Assert.False( File.Exists( path + "~" ) );
+		Assert.False( Directory.Exists( System.IO.Path.GetDirectoryName( path ) ) );
 	}
 
 	/// <summary>Matching-line suppression removes a difference from status and prompting.</summary>
