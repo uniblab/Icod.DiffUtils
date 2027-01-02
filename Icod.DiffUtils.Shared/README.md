@@ -117,14 +117,21 @@ standard input.
 an embedded NUL. `Lines` holds UTF-8 text split at LF. Each line records
 `HasLineTerminator`, so `"end"` and `"end\n"` compare differently by default.
 
-Malformed UTF-8 sequences can decode to the same replacement character.
+`ComparisonLine.Content` is display text. Two malformed lines can display
+the same U+FFFD character. Pass the reader's original `Lines` to the comparison
+engines so they can distinguish each malformed byte and a literal U+FFFD.
+Assigning new `Content` to a record copy replaces the source text for that
+line. Treat `LineNormalizer.Normalize` results as comparison keys.
+
 For exact equality use `before.Bytes.Span.SequenceEqual( after.Bytes.Span )`
-with `using System;`. Keep the original bytes if you need to reproduce the
-input exactly.
+with `using System;`. Use `Bytes` to reproduce the input exactly. When
+hosting the commands, supply `CommandContext.StandardOutputStream` to
+capture arbitrary bytes. A text-only writer can show replacement characters.
 
 ## What's new in 1.0.5
 
-The Myers algorithm now preserves the unchanged line in the example above.
+The comparison engines retain malformed UTF-8 byte identity. The Myers
+algorithm now preserves the unchanged line in the first example above.
 `SideBySideLayout` uses Unicode display widths and tab stops when clipping
 and padding text. The public API is unchanged.
 

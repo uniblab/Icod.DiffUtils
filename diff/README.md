@@ -259,9 +259,23 @@ output is the following hunk, and the command returns 1.
 ### Check exact file contents
 
 Use `diffutil cmp` for byte equality. `diff -q` still applies text comparison
-rules. In particular, different malformed UTF-8 byte sequences can decode
-to the same replacement character and compare equal. `-a` forces text handling
-even for files containing a NUL byte.
+rules. `-a` forces text handling even for files containing a NUL byte.
+
+Each malformed UTF-8 byte keeps its own identity. For example, the following
+two single-byte lines differ. The command returns 1 even if the terminal
+displays the same replacement glyph for both.
+
+```sh
+printf '\200\n' > first.txt
+printf '\201\n' > second.txt
+diffutil diff -q first.txt second.txt
+```
+
+`-I` and `-F` use the byte-preserving UTF-8 policy in `Icod.Expressions`.
+A literal U+FFFD matches the encoded replacement character, and a backreference
+to an invalid byte requires the same byte. A dot can match one invalid byte.
+This differs from GNU diff 3.10 under `LC_ALL=C.UTF-8`, where a dot skips
+invalid bytes. Adding `-I '.'` to the example above makes `diffutil diff` return 0.
 
 ## EXIT STATUS
 

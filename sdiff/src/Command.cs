@@ -166,14 +166,18 @@ public static class Command {
 				options,
 				context.CancellationToken
 			);
+			var output = inputs[0].Document.HasMalformedUtf8 || inputs[1].Document.HasMalformedUtf8
+				? await ComparisonOutput.CreateAsync( context ).ConfigureAwait( false )
+				: context.StandardOutput;
 			if ( null == options.OutputPath ) {
-				var writer = new SDiffOutputWriter( context.StandardOutput, options, context.CancellationToken );
+				var writer = new SDiffOutputWriter( output, options, context.CancellationToken );
 				await writer.WriteComparisonAsync( comparison ).ConfigureAwait( false );
 			} else {
 				await SDiffMergeOutput.WriteAsync(
 					options.OutputPath,
 					( stream, _ ) => SDiffMergeEngine.MergeAsync(
 						stream,
+						output,
 						comparison,
 						inputs[0],
 						inputs[1],

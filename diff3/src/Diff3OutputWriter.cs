@@ -541,7 +541,7 @@ internal static class Diff3OutputWriter {
 		ComparisonLine line,
 		CancellationToken cancellationToken
 	) {
-		await output.WriteAsync( line.Content.AsMemory(), cancellationToken ).ConfigureAwait( false );
+		await output.WriteAsync( line.SourceContent.AsMemory(), cancellationToken ).ConfigureAwait( false );
 		if ( line.HasLineTerminator ) {
 			await output.WriteLineAsync( ReadOnlyMemory<char>.Empty, cancellationToken ).ConfigureAwait( false );
 		}
@@ -558,7 +558,7 @@ internal static class Diff3OutputWriter {
 	}
 
 	private static string GetOutputContent( ComparisonLine line, bool stripTrailingCarriageReturn ) {
-		var content = line.Content;
+		var content = line.SourceContent;
 		return stripTrailingCarriageReturn && 0 < content.Length && '\r' == content[^1]
 			? content[..^1]
 			: content;

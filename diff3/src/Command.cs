@@ -124,11 +124,14 @@ public static class Command {
 				policy,
 				context.CancellationToken
 			);
+			var output = inputs.Any( input => input.Document.HasMalformedUtf8 )
+				? await ComparisonOutput.CreateAsync( context ).ConfigureAwait( false )
+				: context.StandardOutput;
 			if ( Diff3OutputMode.Normal == options.Mode && !options.Merge ) {
 				await Diff3OutputWriter.WriteNormalAsync(
 					comparison,
 					options,
-					context.StandardOutput,
+					output,
 					context.CancellationToken
 				).ConfigureAwait( false );
 				return (int)ComparisonStatus.Equal;
@@ -139,14 +142,14 @@ public static class Command {
 					comparison,
 					inputs[0],
 					options,
-					context.StandardOutput,
+					output,
 					context.CancellationToken
 				).ConfigureAwait( false )
 				: await Diff3OutputWriter.WriteEdScriptAsync(
 					comparison,
 					inputs[0],
 					options,
-					context.StandardOutput,
+					output,
 					context.StandardError,
 					context.CancellationToken
 				).ConfigureAwait( false );

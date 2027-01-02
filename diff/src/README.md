@@ -5,6 +5,10 @@ This directory contains the `Icod.DiffUtils.Diff` command front end.
 - `Command` parses GNU-compatible options and constructs comparison requests.
 - `DiffCoordinator` handles files, standard input, recursive directories, exclusions, absent-file policy, and status aggregation.
 - `DiffOutputWriter` renders normal, context, unified, ed, forward-ed, RCS, side-by-side, brief, and conditional-merge output.
+- [`LineFilter`](LineFilter.cs) supplies both `diff` and `sdiff` with the same
+  blank-line and BRE rules. Both command projects compile this file so
+  `Icod.DiffUtils.Shared` can keep its existing dependencies. It uses byte
+  matching for malformed UTF-8 and string matching for valid text.
 - `DiffInput`, `DiffOptions`, `DiffOutputStyle`, and `DiffUsageException` hold command-local state and validation.
 
 ## Paired directory traversal

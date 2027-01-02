@@ -24,6 +24,7 @@ namespace Icod.DiffUtils.Shared.Layout;
 using System.Text;
 using Icod.CommandFramework.Text;
 using Icod.DiffUtils.Shared.Edits;
+using Icod.DiffUtils.Shared.Lines;
 
 /// <summary>Builds reusable side-by-side rows and display-column constrained text.</summary>
 public static class SideBySideLayout {
@@ -148,8 +149,10 @@ public static class SideBySideLayout {
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero( tabSize );
 		var stops = GetTabStops( tabSize );
 		var state = new DisplayColumnState();
+		var position = 0;
 		foreach ( var rune in value.EnumerateRunes() ) {
-			Advance( state, rune, stops );
+			Advance( state, rune, value[position], stops );
+			position += rune.Utf16SequenceLength;
 		}
 		return (int)Math.Min( state.Column, int.MaxValue );
 	}
@@ -192,7 +195,11 @@ public static class SideBySideLayout {
 	private static TabStopSet GetTabStops( int tabSize ) =>
 		8 == tabSize ? TabStopSet.Default : TabStopSet.Every( (ulong)tabSize );
 
-	private static void Advance( DisplayColumnState state, Rune rune, TabStopSet stops ) {
+	private static void Advance( DisplayColumnState state, Rune rune, char first, TabStopSet stops ) {
+		// Like GNU diff, emit malformed bytes without advancing the display column.
+		if ( ComparisonUtf8.IsEscapedByte( first ) ) {
+			return;
+		}
 		switch ( rune.Value ) {
 			case '\t':
 				state.TryAdvanceToNextTabStop( stops );
@@ -226,10 +233,13 @@ public static class SideBySideLayout {
 		var limit = (ulong)width;
 		var canReturn = value.AsSpan().ContainsAny( '\b', '\r' );
 		var printed = 0;
-		Span<char> buffer = stackalloc char[2];
+		var position = 0;
 		foreach ( var rune in value.EnumerateRunes() ) {
+			// EnumerateRunes yields U+FFFD for an opaque byte. Copy the original span below.
+			var start = position;
+			position += rune.Utf16SequenceLength;
 			var before = state.Column;
-			Advance( state, rune, stops );
+			Advance( state, rune, value[start], stops );
 			if ( '\t' == rune.Value ) {
 				if ( expandTabs && before < limit ) {
 					var count = (int)( Math.Min( state.Column, limit ) - before );
@@ -255,7 +265,7 @@ public static class SideBySideLayout {
 					printed = target;
 				}
 			} else if ( state.Column <= limit ) {
-				builder.Append( buffer[..rune.EncodeToUtf16( buffer )] );
+				builder.Append( value, start, position - start );
 				printed += (int)( state.Column - before );
 			}
 			if ( state.Column > limit && !canReturn ) {

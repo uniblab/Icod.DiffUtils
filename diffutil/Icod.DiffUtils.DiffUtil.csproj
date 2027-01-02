@@ -45,7 +45,7 @@
 		<PublishRepositoryUrl>true</PublishRepositoryUrl>
 		<PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
 		<PackageRequireLicenseAcceptance>True</PackageRequireLicenseAcceptance>
-		<PackageReleaseNotes>Fixes change grouping in diff, diff3 and sdiff. Recursive diff reports directory loops and continues with later entries. Corrects exclusions, --starting-file and side-by-side alignment. Improves sdiff editor cleanup and protects existing output when a merge is abandoned. Uses Icod.CommandFramework 3.0.0 and Icod.Expressions 1.0.1.</PackageReleaseNotes>
+		<PackageReleaseNotes>Preserves malformed UTF-8 bytes in comparisons, reports and merges. Fixes change grouping in diff, diff3 and sdiff. Recursive diff reports directory loops and continues with later entries. Corrects exclusions, --starting-file and side-by-side alignment. Improves sdiff editor cleanup and protects existing output when a merge is abandoned. Uses Icod.CommandFramework 3.0.0 and Icod.Expressions 1.0.1.</PackageReleaseNotes>
 		<PackageTags>diff;diffutils;cmp;diff3;sdiff;gnu;cli;tool;icod;command-line;diff-utils;diffutil;file-comparison;gnu-diffutils;gnu-utils;posix;text-comparison;comparison;unified-diff</PackageTags>
 		<PackageIcon>icon.png</PackageIcon>
 	</PropertyGroup>

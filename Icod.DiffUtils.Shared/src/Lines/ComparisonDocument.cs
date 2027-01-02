@@ -39,6 +39,8 @@ public sealed class ComparisonDocument {
 	public ReadOnlyMemory<byte> Bytes { get; }
 	/// <summary>Gets whether the source contained a NUL byte.</summary>
 	public bool ContainsNullByte { get; }
+
+	internal bool HasMalformedUtf8 { get; init; }
 	/// <summary>Gets the logical input lines.</summary>
 	public IReadOnlyList<ComparisonLine> Lines { get; }
 }

@@ -29,6 +29,7 @@ using Icod.DiffUtils.Shared.Lines;
 internal static class SDiffMergeEngine {
 	/// <summary>Writes the merged text to a caller-owned stream.</summary>
 	/// <param name="destination">The staging stream.</param>
+	/// <param name="output">The comparison display, separate from the merged file.</param>
 	/// <param name="comparison">The aligned comparison.</param>
 	/// <param name="left">The materialized left input.</param>
 	/// <param name="right">The materialized right input.</param>
@@ -38,6 +39,7 @@ internal static class SDiffMergeEngine {
 	/// <returns>A task representing the merge operation.</returns>
 	public static async ValueTask MergeAsync(
 		Stream destination,
+		TextWriter output,
 		SDiffComparison comparison,
 		SDiffInput left,
 		SDiffInput right,
@@ -55,7 +57,7 @@ internal static class SDiffMergeEngine {
 		await using var writer = new StreamWriter( destination, new UTF8Encoding( false ), 65536, leaveOpen: true ) {
 			NewLine = Environment.NewLine
 		};
-		var display = new SDiffOutputWriter( context.StandardOutput, options, context.CancellationToken );
+		var display = new SDiffOutputWriter( output, options, context.CancellationToken );
 		var verboseCommonLines = true;
 		foreach ( var group in comparison.Groups ) {
 			context.CancellationToken.ThrowIfCancellationRequested();
@@ -179,20 +181,25 @@ internal static class SDiffMergeEngine {
 			: $"{first},{first + length - 1}";
 	}
 
-	private static async Task WriteLinesAsync(
-		TextWriter writer,
+	internal static async Task WriteLinesAsync(
+		StreamWriter writer,
 		IReadOnlyList<ComparisonLine> lines,
 		CancellationToken cancellationToken
 	) {
 		foreach ( var line in lines ) {
 			cancellationToken.ThrowIfCancellationRequested();
-			var content = line.Content;
+			var content = line.SourceContent;
 			if ( line.HasLineTerminator
 				&& writer.NewLine.StartsWith( '\r' )
 				&& content.EndsWith( '\r' ) ) {
 				content = content[..^1];
 			}
-			await writer.WriteAsync( content.AsMemory(), cancellationToken ).ConfigureAwait( false );
+			if ( line.HasMalformedUtf8 ) {
+				await writer.FlushAsync( cancellationToken ).ConfigureAwait( false );
+				await ComparisonUtf8.WriteAsync( writer.BaseStream, content.AsMemory(), cancellationToken ).ConfigureAwait( false );
+			} else {
+				await writer.WriteAsync( content.AsMemory(), cancellationToken ).ConfigureAwait( false );
+			}
 			if ( line.HasLineTerminator ) {
 				await writer.WriteLineAsync( ReadOnlyMemory<char>.Empty, cancellationToken ).ConfigureAwait( false );
 			}

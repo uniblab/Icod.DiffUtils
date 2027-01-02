@@ -95,7 +95,7 @@ internal sealed class SDiffOutputWriter {
 		if ( null == line ) {
 			return null;
 		}
-		var value = line.Content;
+		var value = line.SourceContent;
 		if ( this.options.ComparisonPolicy.StripTrailingCarriageReturn && value.EndsWith( '\r' ) ) {
 			value = value[..^1];
 		}

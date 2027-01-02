@@ -19,13 +19,10 @@
 	along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 
-extern alias Expressions;
-
 namespace Icod.DiffUtils.Diff;
 
 using System.Globalization;
 using System.Text;
-using Expressions::Icod.CommandFramework.RegularExpressions;
 using Icod.DiffUtils.Shared.Edits;
 using Icod.DiffUtils.Shared.Layout;
 using Icod.DiffUtils.Shared.Lines;
@@ -122,38 +119,14 @@ internal sealed class DiffOutputWriter {
 		if ( !this.options.IgnoreBlankLines && 0 == this.options.IgnoredLinePatterns.Count ) {
 			return script;
 		}
-		var differences = script.Differences.Where( difference => !this.IsIgnoredDifference( difference ) ).ToArray();
+		var differences = script.Differences.Where( difference => !LineFilter.IsIgnored(
+			difference,
+			this.options.IgnoreBlankLines,
+			this.options.ComparisonPolicy,
+			this.options.IgnoredLinePatterns,
+			this.cancellationToken
+		) ).ToArray();
 		return new EditScript( script.Operations, Array.AsReadOnly( differences ) );
-	}
-
-	private bool IsIgnoredDifference( DifferenceBlock difference ) {
-		var changedLines = difference.Operations
-			.Where( operation => EditOperationKind.Equal != operation.Kind )
-			.Select( operation => operation.Line )
-			.ToArray();
-		if ( 0 == changedLines.Length ) {
-			return false;
-		}
-		foreach ( var line in changedLines ) {
-			if ( this.options.IgnoreBlankLines && LineNormalizer.IsBlank( line, this.options.ComparisonPolicy ) ) {
-				continue;
-			}
-			var matched = false;
-			foreach ( var expression in this.options.IgnoredLinePatterns ) {
-				var result = expression.Match( GetOutputContent( line, this.options ), cancellationToken: this.cancellationToken );
-				if ( !result.IsSuccess ) {
-					throw new IOException( result.Diagnostic?.Message ?? "regular-expression matching failed" );
-				}
-				if ( result.IsMatch ) {
-					matched = true;
-					break;
-				}
-			}
-			if ( !matched ) {
-				return false;
-			}
-		}
-		return true;
 	}
 
 	private async Task WriteNormalAsync( EditScript script ) {
@@ -189,7 +162,7 @@ internal sealed class DiffOutputWriter {
 		await this.WriteLineAsync( BuildHeader( "---", oldInput, 0 ) ).ConfigureAwait( false );
 		await this.WriteLineAsync( BuildHeader( "+++", newInput, 1 ) ).ConfigureAwait( false );
 		foreach ( var hunk in LineDiffEngine.BuildHunks( script, this.options.ContextLines ) ) {
-			var function = await this.FindFunctionAsync( oldInput.Document.Lines, hunk.OldStart ).ConfigureAwait( false );
+			var function = this.FindFunction( oldInput.Document.Lines, hunk.OldStart );
 			var suffix = string.IsNullOrEmpty( function ) ? string.Empty : string.Concat( " ", function );
 			await this.WriteLineAsync(
 				$"@@ -{FormatUnifiedRange( hunk.OldStart, hunk.OldLength )} +{FormatUnifiedRange( hunk.NewStart, hunk.NewLength )} @@{suffix}"
@@ -209,7 +182,7 @@ internal sealed class DiffOutputWriter {
 		await this.WriteLineAsync( BuildHeader( "***", oldInput, 0 ) ).ConfigureAwait( false );
 		await this.WriteLineAsync( BuildHeader( "---", newInput, 1 ) ).ConfigureAwait( false );
 		foreach ( var hunk in LineDiffEngine.BuildHunks( script, this.options.ContextLines ) ) {
-			var function = await this.FindFunctionAsync( oldInput.Document.Lines, hunk.OldStart ).ConfigureAwait( false );
+			var function = this.FindFunction( oldInput.Document.Lines, hunk.OldStart );
 			var suffix = string.IsNullOrEmpty( function ) ? string.Empty : string.Concat( " ", function );
 			await this.WriteLineAsync( $"***************{suffix}" ).ConfigureAwait( false );
 			await this.WriteLineAsync( $"*** {FormatContextRange( hunk.OldStart, hunk.OldLength )} ****" ).ConfigureAwait( false );
@@ -419,7 +392,7 @@ internal sealed class DiffOutputWriter {
 		await this.output.WriteLineAsync( content.AsMemory(), this.cancellationToken ).ConfigureAwait( false );
 	}
 
-	private async ValueTask<string?> FindFunctionAsync( IReadOnlyList<ComparisonLine> lines, int oldStart ) {
+	private string? FindFunction( IReadOnlyList<ComparisonLine> lines, int oldStart ) {
 		if ( null == this.options.FunctionExpression && !this.options.ShowCFunction ) {
 			return null;
 		}
@@ -427,14 +400,8 @@ internal sealed class DiffOutputWriter {
 			this.cancellationToken.ThrowIfCancellationRequested();
 			var value = GetOutputContent( lines[index], this.options );
 			if ( null != this.options.FunctionExpression ) {
-				var result = await this.options.FunctionExpression.MatchAsync(
-					value,
-					cancellationToken: this.cancellationToken
-				).ConfigureAwait( false );
-				if ( !result.IsSuccess ) {
-					throw new IOException( result.Diagnostic?.Message ?? "regular-expression matching failed" );
-				}
-				if ( result.IsMatch ) {
+				var bytes = lines[index].HasMalformedUtf8 ? ComparisonUtf8.Encode( value ) : default;
+				if ( LineFilter.Matches( this.options.FunctionExpression, value, bytes, this.cancellationToken ) ) {
 					return value;
 				}
 			} else if ( LooksLikeCFunction( value ) ) {
@@ -494,7 +461,7 @@ internal sealed class DiffOutputWriter {
 	}
 
 	private static string GetOutputContent( ComparisonLine line, DiffOptions options ) {
-		var value = line.Content;
+		var value = line.SourceContent;
 		if ( options.ComparisonPolicy.StripTrailingCarriageReturn && 0 < value.Length && '\r' == value[^1] ) {
 			value = value[..^1];
 		}
