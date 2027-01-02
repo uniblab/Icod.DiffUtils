@@ -415,6 +415,7 @@ public static class Command {
 			"  -F, --show-function-line=RE   show the most recent line matching RE",
 			"      --label=LABEL             replace a file name and timestamp in headers",
 			"  -r, --recursive               recursively compare subdirectories",
+			"  -S, --starting-file=FILE      start at FILE in each top-level directory",
 			"  -N, --new-file                treat absent files as empty",
 			"  -i, --ignore-case             ignore case differences",
 			"  -E, --ignore-tab-expansion    ignore tab-expansion differences",
