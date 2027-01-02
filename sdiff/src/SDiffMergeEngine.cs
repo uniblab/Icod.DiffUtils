@@ -25,9 +25,10 @@ using System.Text;
 using Icod.CommandFramework.Diagnostics;
 using Icod.DiffUtils.Shared.Lines;
 
-/// <summary>Runs interactive merge commands and commits the output only after a complete merge.</summary>
+/// <summary>Runs interactive merge commands and writes the selected lines.</summary>
 internal static class SDiffMergeEngine {
-	/// <summary>Runs an interactive merge into a transactional output path.</summary>
+	/// <summary>Writes the merged text to a caller-owned stream.</summary>
+	/// <param name="destination">The staging stream.</param>
 	/// <param name="comparison">The aligned comparison.</param>
 	/// <param name="left">The materialized left input.</param>
 	/// <param name="right">The materialized right input.</param>
@@ -35,7 +36,8 @@ internal static class SDiffMergeEngine {
 	/// <param name="context">The injected command context.</param>
 	/// <param name="editor">The interactive editor implementation.</param>
 	/// <returns>A task representing the merge operation.</returns>
-	public static async Task MergeAsync(
+	public static async ValueTask MergeAsync(
+		Stream destination,
 		SDiffComparison comparison,
 		SDiffInput left,
 		SDiffInput right,
@@ -43,69 +45,38 @@ internal static class SDiffMergeEngine {
 		CommandContext context,
 		ISDiffEditor editor
 	) {
+		ArgumentNullException.ThrowIfNull( destination );
 		ArgumentNullException.ThrowIfNull( comparison );
 		ArgumentNullException.ThrowIfNull( left );
 		ArgumentNullException.ThrowIfNull( right );
 		ArgumentNullException.ThrowIfNull( options );
 		ArgumentNullException.ThrowIfNull( context );
 		ArgumentNullException.ThrowIfNull( editor );
-		var outputPath = options.OutputPath ?? throw new InvalidOperationException( "An output path is required." );
-		var fullPath = System.IO.Path.GetFullPath( outputPath );
-		var directory = System.IO.Path.GetDirectoryName( fullPath ) ?? Directory.GetCurrentDirectory();
-		var temporaryPath = System.IO.Path.Combine(
-			directory,
-			$".{System.IO.Path.GetFileName( fullPath )}.sdiff-{Guid.NewGuid():N}.tmp"
-		);
-		var committed = false;
-		try {
-			await using ( var stream = new FileStream(
-				temporaryPath,
-				FileMode.CreateNew,
-				FileAccess.Write,
-				FileShare.None,
-				65536,
-				FileOptions.Asynchronous | FileOptions.SequentialScan
-			) ) {
-				await using var writer = new StreamWriter( stream, new UTF8Encoding( false ), 65536, leaveOpen: true ) {
-					NewLine = Environment.NewLine
-				};
-				var display = new SDiffOutputWriter( context.StandardOutput, options, context.CancellationToken );
-				var verboseCommonLines = true;
-				foreach ( var group in comparison.Groups ) {
-					context.CancellationToken.ThrowIfCancellationRequested();
-					if ( !group.IsDifferent ) {
-						await display.WriteGroupAsync( group, verboseCommonLines ).ConfigureAwait( false );
-						await WriteLinesAsync( writer, group.LeftLines, context.CancellationToken ).ConfigureAwait( false );
-						continue;
-					}
-					await display.WriteGroupAsync( group, showCommon: true ).ConfigureAwait( false );
-					var selected = await SelectDifferenceAsync(
-						group,
-						left,
-						right,
-						context,
-						editor,
-						verboseCommonLines
-					).ConfigureAwait( false );
-					verboseCommonLines = selected.VerboseCommonLines;
-					await WriteLinesAsync( writer, selected.Lines, context.CancellationToken ).ConfigureAwait( false );
-				}
-				await writer.FlushAsync( context.CancellationToken ).ConfigureAwait( false );
-				await stream.FlushAsync( context.CancellationToken ).ConfigureAwait( false );
+		await using var writer = new StreamWriter( destination, new UTF8Encoding( false ), 65536, leaveOpen: true ) {
+			NewLine = Environment.NewLine
+		};
+		var display = new SDiffOutputWriter( context.StandardOutput, options, context.CancellationToken );
+		var verboseCommonLines = true;
+		foreach ( var group in comparison.Groups ) {
+			context.CancellationToken.ThrowIfCancellationRequested();
+			if ( !group.IsDifferent ) {
+				await display.WriteGroupAsync( group, verboseCommonLines ).ConfigureAwait( false );
+				await WriteLinesAsync( writer, group.LeftLines, context.CancellationToken ).ConfigureAwait( false );
+				continue;
 			}
-			File.Move( temporaryPath, fullPath, overwrite: true );
-			committed = true;
-		} finally {
-			if ( !committed ) {
-				try {
-					File.Delete( temporaryPath );
-				} catch ( IOException ) {
-					// Cleanup must not mask the original failure or quit.
-				} catch ( UnauthorizedAccessException ) {
-					// Cleanup must not mask the original failure or quit.
-				}
-			}
+			await display.WriteGroupAsync( group, showCommon: true ).ConfigureAwait( false );
+			var selected = await SelectDifferenceAsync(
+				group,
+				left,
+				right,
+				context,
+				editor,
+				verboseCommonLines
+			).ConfigureAwait( false );
+			verboseCommonLines = selected.VerboseCommonLines;
+			await WriteLinesAsync( writer, selected.Lines, context.CancellationToken ).ConfigureAwait( false );
 		}
+		await writer.FlushAsync( context.CancellationToken ).ConfigureAwait( false );
 	}
 
 	private static async Task<Selection> SelectDifferenceAsync(

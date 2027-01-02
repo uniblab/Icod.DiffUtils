@@ -84,9 +84,19 @@ A single input may be `-` to read standard input in display mode. Interactive me
 
 ## INTERACTIVE MERGE
 
-When `--output=FILE` is selected, `sdiff` presents differing regions and accepts the command choices implemented by the managed merge engine, including choosing the left or right region, combining regions in either order, editing a region, and quitting the merge. The output file is written transactionally so an incomplete merge does not silently replace the destination.
+With `--output=FILE`, type `l` or `r` to select the left or right side of each difference. Use `eb` to edit both sides together or `q` to abandon the merge.
 
 The edit commands (`e`, `el`, `er`, `e1`, `e2`, `eb` and `ed`) run `EDITOR`, defaulting to `ed`. Each edit uses a private directory under the system temporary directory. On Unix, the directory and initial file request permissions `0700` and `0600` respectively. The editor can save in place or replace the file by renaming it. After each edit, `sdiff` attempts to remove the directory and any backups the editor left inside it, including on failure or cancellation.
+
+## MERGE OUTPUT
+
+`sdiff -o FILE left right` writes to a temporary file in the destination directory. Only a completed merge replaces `FILE`. Quit, end of input, editor failure, cancellation or a write error abandons the staged file. For binary inputs, `sdiff` publishes an empty file without prompting and still reports whether the inputs differ. Use `-a` to force text handling.
+
+If another writer changes the destination while you are merging, `sdiff` checks for a change in existence, file type, available identity, size, modification time or Unix mode before publication. A detected change stops the merge with status 2. This check does not lock the destination.
+
+On Unix, the temporary file starts with owner-only access. New output uses mode `0666` filtered by the process creation mask. For an existing regular file, the result is further limited to that file's read and write permissions. For example, with a mask of `022`, a new file gets `0644` and a private `0600` file stays private.
+
+On Unix, a symbolic link at the output name is replaced, leaving its target alone. On Windows, `sdiff` rejects output reparse points, including symbolic links. Replacing one hard link leaves the other names attached to the original file. Directories and special files cannot be merge destinations.
 
 ## EXIT STATUS
 

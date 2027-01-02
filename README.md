@@ -103,8 +103,10 @@ in-process three-way merge engine.
 
 ### `sdiff`
 
-`sdiff` provides side-by-side comparison and interactive merge operation,
-including selection and editing of differing regions.
+`sdiff` displays differences side by side and lets you select or edit each
+region. With `-o FILE`, it stages the merge beside `FILE` and publishes the
+completed result in one step. See [merge output](sdiff/README.md#merge-output)
+for permissions, link handling and failure behavior.
 
 See each command's own README for its exact implemented option set.
 

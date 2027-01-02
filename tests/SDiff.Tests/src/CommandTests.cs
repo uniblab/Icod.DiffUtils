@@ -173,20 +173,206 @@ public sealed class CommandTests {
 
 	/// <summary>Binary merge mode creates an empty transactional output without prompting.</summary>
 	[Theory]
-	[InlineData( true, 0 )]
-	[InlineData( false, 1 )]
-	public async Task BinaryMergeOutputIsEmpty( bool equal, int expectedStatus ) {
+	[InlineData( true, false, 0 )]
+	[InlineData( true, true, 0 )]
+	[InlineData( false, false, 1 )]
+	[InlineData( false, true, 1 )]
+	public async Task BinaryMergeOutputIsEmpty( bool equal, bool existing, int expectedStatus ) {
 		using var fixture = new FileFixture();
 		var left = fixture.WriteBytes( "left", new byte[] { (byte)'a', 0, (byte)'b' } );
 		var right = fixture.WriteBytes(
 			"right",
 			equal ? new byte[] { (byte)'a', 0, (byte)'b' } : new byte[] { (byte)'a', 0, (byte)'c' }
 		);
-		var output = fixture.Write( "merged", "old content" );
+		var directory = fixture.Directory( "out" );
+		var output = existing ? fixture.Write( "out/merged", "old content" ) : fixture.PathFor( "out/merged" );
 		var result = await RunAsync( "-o", output, left, right );
 		Assert.Equal( expectedStatus, result.Status );
 		Assert.Empty( File.ReadAllBytes( output ) );
 		Assert.DoesNotContain( "%", result.Output, StringComparison.Ordinal );
+		Assert.Empty( result.Error );
+		Assert.Equal( output, Assert.Single( Directory.GetFileSystemEntries( directory ) ) );
+	}
+
+	/// <summary>Only the completed text becomes visible at the requested path.</summary>
+	[Theory]
+	[InlineData( false )]
+	[InlineData( true )]
+	public async Task InteractiveMergeUsesOnePrivateSibling( bool existing ) {
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", "common\nleft\n" );
+		var right = fixture.Write( "right", "common\nright\n" );
+		var directory = fixture.Directory( "out" );
+		var output = existing ? fixture.Write( "out/merged", "original" ) : fixture.PathFor( "out/merged" );
+		const UnixFileMode owner = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+		if ( existing && !OperatingSystem.IsWindows() ) {
+			File.SetUnixFileMode( output, owner );
+		}
+		var editor = new RecordingEditor( new ComparisonLine( "café", false ) ) {
+			OnEdit = () => {
+				Assert.Equal( existing, File.Exists( output ) );
+				if ( existing ) {
+					Assert.Equal( "original", File.ReadAllText( output ) );
+				}
+				var sibling = Assert.Single( Directory.GetFiles( directory ), path => path != output );
+				if ( !OperatingSystem.IsWindows() ) {
+					Assert.Equal( UnixFileMode.None, File.GetUnixFileMode( sibling ) & ~owner );
+				}
+			}
+		};
+
+		var result = await RunWithInputAsync( "e\n", editor, "-o", output, left, right );
+
+		Assert.Equal( 1, result.Status );
+		Assert.Empty( result.Error );
+		Assert.Equal( output, Assert.Single( Directory.GetFileSystemEntries( directory ) ) );
+		Assert.Equal( Encoding.UTF8.GetBytes( $"common{Nl}café" ), File.ReadAllBytes( output ) );
+		if ( !OperatingSystem.IsWindows() ) {
+			var expected = existing ? owner : File.GetUnixFileMode( left );
+			Assert.Equal( expected, File.GetUnixFileMode( output ) );
+		}
+	}
+
+	/// <summary>Editing may take time. A concurrent writer's changes must survive the merge.</summary>
+	[Theory]
+	[InlineData( "create" )]
+	[InlineData( "replace" )]
+	[InlineData( "modify" )]
+	[InlineData( "remove" )]
+	public async Task MergeDoesNotOverwriteAChangedDestination( string change ) {
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", "left\n" );
+		var right = fixture.Write( "right", "right\n" );
+		var directory = fixture.Directory( "out" );
+		var output = "create" == change ? fixture.PathFor( "out/merged" ) : fixture.Write( "out/merged", "original" );
+		var editor = new RecordingEditor( new ComparisonLine( "edited", true ) ) {
+			OnEdit = () => {
+				if ( "remove" == change ) {
+					File.Delete( output );
+				} else if ( "replace" == change ) {
+					File.Move( fixture.Write( "other", "external" ), output, overwrite: true );
+				} else {
+					File.WriteAllText( output, "another writer" );
+				}
+			}
+		};
+
+		var result = await RunWithInputAsync( "e\n", editor, "-o", output, left, right );
+
+		Assert.Equal( 2, result.Status );
+		Assert.Contains( output, result.Error, StringComparison.Ordinal );
+		if ( "remove" == change ) {
+			Assert.Empty( Directory.GetFileSystemEntries( directory ) );
+		} else {
+			Assert.Equal( output, Assert.Single( Directory.GetFileSystemEntries( directory ) ) );
+			Assert.Equal( "replace" == change ? "external" : "another writer", File.ReadAllText( output ) );
+		}
+	}
+
+	/// <summary>Publication replaces a Unix link or rejects a Windows link without writing through it.</summary>
+	[Theory]
+	[InlineData( false, false )]
+	[InlineData( true, false )]
+	[InlineData( false, true )]
+	[InlineData( true, true )]
+	public async Task MergeDoesNotWriteThroughSymbolicLink( bool binary, bool dangling ) {
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", binary ? "l\0" : "left" );
+		var right = fixture.Write( "right", "right" );
+		var target = dangling ? fixture.PathFor( "target" ) : fixture.Write( "target", "unchanged" );
+		var output = fixture.PathFor( "linked" );
+		try {
+			File.CreateSymbolicLink( output, target );
+		} catch ( UnauthorizedAccessException ) when ( OperatingSystem.IsWindows() ) {
+			// Local Windows builds may lack the privilege to create symbolic links.
+			return;
+		} catch ( IOException exception ) when ( OperatingSystem.IsWindows() && 1314 == ( exception.HResult & 0xffff ) ) {
+			return;
+		}
+
+		var result = await RunWithInputAsync( "r\n", "-o", output, left, right );
+
+		if ( OperatingSystem.IsWindows() ) {
+			Assert.Equal( 2, result.Status );
+			Assert.NotEmpty( result.Error );
+			Assert.NotNull( new FileInfo( output ).LinkTarget );
+		} else {
+			Assert.Equal( 1, result.Status );
+			Assert.Empty( result.Error );
+			Assert.Null( new FileInfo( output ).LinkTarget );
+			Assert.Equal( binary ? string.Empty : "right", File.ReadAllText( output ) );
+		}
+		Assert.Equal( !dangling, File.Exists( target ) );
+		if ( !dangling ) {
+			Assert.Equal( "unchanged", File.ReadAllText( target ) );
+		}
+	}
+
+	/// <summary>Both output paths reject a directory without disturbing its contents.</summary>
+	[Theory]
+	[InlineData( false )]
+	[InlineData( true )]
+	public async Task MergeRejectsDirectoryOutput( bool binary ) {
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", binary ? "l\0" : "left" );
+		var right = fixture.Write( "right", "right" );
+		var directory = fixture.Directory( "out" );
+		var output = fixture.Directory( "out/merged" );
+		var sentinel = fixture.Write( "out/merged/keep", "unchanged" );
+
+		var result = await RunWithInputAsync( "r\n", "-o", output, left, right );
+
+		Assert.Equal( 2, result.Status );
+		Assert.Contains( output, result.Error, StringComparison.Ordinal );
+		Assert.DoesNotContain( "%", result.Output, StringComparison.Ordinal );
+		Assert.Equal( output, Assert.Single( Directory.GetFileSystemEntries( directory ) ) );
+		Assert.Equal( "unchanged", File.ReadAllText( sentinel ) );
+	}
+
+	/// <summary>A file moved over the open Unix stage belongs to its creator.</summary>
+	[Fact]
+	public async Task UnixMergeNeitherPublishesNorDeletesAReplacedSibling() {
+		if ( OperatingSystem.IsWindows() ) {
+			return;
+		}
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", "left" );
+		var right = fixture.Write( "right", "right" );
+		var directory = fixture.Directory( "out" );
+		var output = fixture.PathFor( "out/merged" );
+		var editor = new RecordingEditor( new ComparisonLine( "edited", true ) ) {
+			OnEdit = () => {
+				var sibling = Assert.Single( Directory.GetFiles( directory ) );
+				File.Move( fixture.Write( "other", "external" ), sibling, overwrite: true );
+			}
+		};
+
+		var result = await RunWithInputAsync( "e\n", editor, "-o", output, left, right );
+
+		Assert.Equal( 2, result.Status );
+		Assert.Contains( output, result.Error, StringComparison.Ordinal );
+		Assert.False( File.Exists( output ) );
+		Assert.Equal( "external", File.ReadAllText( Assert.Single( Directory.GetFiles( directory ) ) ) );
+	}
+
+	/// <summary>A failed Windows replacement keeps the locked destination and releases the stage.</summary>
+	[Fact]
+	public async Task WindowsMergeCannotReplaceLockedOutput() {
+		if ( !OperatingSystem.IsWindows() ) {
+			return;
+		}
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", "left" );
+		var right = fixture.Write( "right", "right" );
+		var output = fixture.Write( "out/merged", "original" );
+		using var reader = File.OpenRead( output );
+
+		var result = await RunWithInputAsync( "l\n", "-o", output, left, right );
+
+		Assert.Equal( 2, result.Status );
+		Assert.NotEmpty( result.Error );
+		Assert.Equal( "original", File.ReadAllText( output ) );
+		Assert.Equal( output, Assert.Single( Directory.GetFileSystemEntries( fixture.PathFor( "out" ) ) ) );
 	}
 
 	/// <summary>Interactive left and right choices produce a complete merged file.</summary>
@@ -245,15 +431,36 @@ public sealed class CommandTests {
 		Assert.Equal( $"before{Nl}left{Nl}after{Nl}", File.ReadAllText( output ) );
 	}
 
+	/// <summary>Abandoning a partly resolved merge leaves an absent destination absent.</summary>
+	[Theory]
+	[InlineData( "l\nq\n" )]
+	[InlineData( "l\n" )]
+	[InlineData( "l\ne\n" )]
+	public async Task InterruptedMergeLeavesNoNewOutput( string commands ) {
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", "left\nsame\nleft2\n" );
+		var right = fixture.Write( "right", "right\nsame\nright2\n" );
+		var directory = fixture.Directory( "out" );
+		var output = fixture.PathFor( "out/merged" );
+
+		var result = await RunWithInputAsync( commands, new FailingEditor(), "-o", output, left, right );
+
+		Assert.Equal( 2, result.Status );
+		Assert.Equal( 2, result.Output.Count( character => '%' == character ) );
+		Assert.Empty( Directory.GetFileSystemEntries( directory ) );
+	}
+
 	/// <summary>Quit abandons the temporary output and preserves an existing destination.</summary>
 	[Fact]
 	public async Task QuitDoesNotCommitOutput() {
 		using var fixture = new FileFixture();
 		var left = fixture.Write( "left", "left\n" );
 		var right = fixture.Write( "right", "right\n" );
-		var output = fixture.Write( "merged", "original\n" );
+		var output = fixture.Write( "out/merged", "original\n" );
 		var result = await RunWithInputAsync( "q\n", "-o", output, left, right );
 		Assert.Equal( 2, result.Status );
+		Assert.Empty( result.Error );
+		Assert.Equal( output, Assert.Single( Directory.GetFileSystemEntries( fixture.PathFor( "out" ) ) ) );
 		Assert.Equal( "original\n", File.ReadAllText( output ).Replace( "\r\n", "\n", StringComparison.Ordinal ) );
 	}
 
@@ -263,9 +470,10 @@ public sealed class CommandTests {
 		using var fixture = new FileFixture();
 		var left = fixture.Write( "left", "left\n" );
 		var right = fixture.Write( "right", "right\n" );
-		var output = fixture.Write( "merged", "original\n" );
+		var output = fixture.Write( "out/merged", "original\n" );
 		var result = await RunWithInputAsync( string.Empty, "-o", output, left, right );
 		Assert.Equal( 2, result.Status );
+		Assert.Equal( output, Assert.Single( Directory.GetFileSystemEntries( fixture.PathFor( "out" ) ) ) );
 		Assert.Contains( "end of file on standard input", result.Error, StringComparison.Ordinal );
 		Assert.Equal( "original\n", File.ReadAllText( output ).Replace( "\r\n", "\n", StringComparison.Ordinal ) );
 	}
@@ -311,9 +519,10 @@ public sealed class CommandTests {
 		using var fixture = new FileFixture();
 		var left = fixture.Write( "left", "left\n" );
 		var right = fixture.Write( "right", "right\n" );
-		var output = fixture.Write( "merged", "original\n" );
+		var output = fixture.Write( "out/merged", "original\n" );
 		var result = await RunWithInputAsync( "e\n", new FailingEditor(), "-o", output, left, right );
 		Assert.Equal( 2, result.Status );
+		Assert.Equal( output, Assert.Single( Directory.GetFileSystemEntries( fixture.PathFor( "out" ) ) ) );
 		Assert.Contains( "editor failed", result.Error, StringComparison.Ordinal );
 		Assert.Equal( "original\n", File.ReadAllText( output ).Replace( "\r\n", "\n", StringComparison.Ordinal ) );
 	}
@@ -337,7 +546,7 @@ public sealed class CommandTests {
 		using var fixture = new FileFixture();
 		var left = fixture.Write( "left", "café\r\nlast" );
 		var right = fixture.Write( "right", "other\n" );
-		var output = fixture.Write( "merged", "original" );
+		var output = fixture.Write( "out/merged", "original" );
 		var report = fixture.PathFor( "editor report" );
 		var dotnet = Environment.GetEnvironmentVariable( "DOTNET_HOST_PATH" ) ?? "dotnet";
 		var editor = $"\"{dotnet}\" \"{typeof( TestEditor ).Assembly.Location}\" {action} \"{report}\"";
@@ -382,6 +591,7 @@ public sealed class CommandTests {
 			Assert.Empty( error.ToString() );
 		}
 		Assert.Equal( 1 == expectedStatus ? $"edited{Nl}end" : "original", File.ReadAllText( output ) );
+		Assert.Equal( output, Assert.Single( Directory.GetFileSystemEntries( fixture.PathFor( "out" ) ) ) );
 		Assert.Equal( File.ReadAllBytes( left ), File.ReadAllBytes( report + ".initial" ) );
 		var observations = File.ReadAllLines( report );
 		var path = observations[0];
@@ -544,12 +754,16 @@ public sealed class CommandTests {
 		/// <summary>Gets the most recent initial editor contents.</summary>
 		public IReadOnlyList<ComparisonLine> Initial { get; private set; } = Array.Empty<ComparisonLine>();
 
+		/// <summary>Runs while the merge is waiting for the editor.</summary>
+		public Action? OnEdit { get; init; }
+
 		/// <inheritdoc />
 		public Task<IReadOnlyList<ComparisonLine>> EditAsync(
 			IReadOnlyList<ComparisonLine> initialContent,
 			CancellationToken cancellationToken = default
 		) {
 			cancellationToken.ThrowIfCancellationRequested();
+			this.OnEdit?.Invoke();
 			this.Initial = initialContent.ToArray();
 			return Task.FromResult( this.result );
 		}
