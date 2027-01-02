@@ -167,9 +167,13 @@ editor failure, cancellation or a write error abandons the staged file.
 
 **Check the inputs before choosing a destination.** If either file contains
 a NUL byte, `sdiff -o` publishes an empty file without prompting, even when
-the inputs are identical. `-a` forces text handling. Text merges expect
-UTF-8 and can replace malformed sequences with the replacement character.
-Use `cmp` for byte comparisons.
+the inputs are identical. `-a` forces text handling. Use `cmp` for byte comparisons.
+
+Text merges preserve malformed UTF-8 bytes in common lines, selected lines
+and editor files. Two lines can look identical on screen and still prompt
+for a choice. Use `l` or `r` to take a side directly. An external editor
+may change the encoding when it saves. `sdiff` uses the bytes it reads back.
+`-I` uses the same [byte matching rules as `diff`](https://github.com/uniblab/Icod.DiffUtils/blob/main/diff/README.md#check-exact-file-contents).
 
 If another writer changes the destination while you are merging, `sdiff` checks for a change in existence, file type, available identity, size, modification time or Unix mode before publication. A detected change stops the merge with status 2. This check does not lock the destination.
 

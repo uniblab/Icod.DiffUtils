@@ -389,6 +389,31 @@ public sealed class CommandTests {
 		Assert.Equal( output, Assert.Single( Directory.GetFileSystemEntries( fixture.PathFor( "out" ) ) ) );
 	}
 
+	/// <summary>Common and selected fragments survive display clipping and merge publication.</summary>
+	[Theory]
+	[InlineData( "l", 0x80 )]
+	[InlineData( "r", 0x81 )]
+	public async Task MalformedUtf8KeepsSelectedBytes( string choice, byte selected ) {
+		using var fixture = new FileFixture();
+		var left = fixture.WriteBytes( "left", [ 0xff, 10, .."prefix "u8, 0x80 ] );
+		var right = fixture.WriteBytes( "right", [ 0xff, 10, .."prefix "u8, 0x81 ] );
+		var output = fixture.Write( "merged", "previous" );
+		var result = await RunWithInputAsync( string.Concat( choice, "\n" ), "-w", "9", "-o", output, left, right );
+		Assert.Equal( 1, result.Status );
+		Assert.Equal<byte>( [ 0xff, ..Encoding.UTF8.GetBytes( Nl ), .."prefix "u8, selected ], File.ReadAllBytes( output ) );
+	}
+
+	[Fact]
+	public async Task MalformedUtf8IdenticalInputsPreserveBytesWithoutPrompting() {
+		using var fixture = new FileFixture();
+		byte[] bytes = [ 0xff, 0xe2, 0x82 ];
+		var input = fixture.WriteBytes( "input", bytes );
+		var output = fixture.PathFor( "merged" );
+		var result = await RunWithInputAsync( string.Empty, "-o", output, input, input );
+		Assert.Equal( 0, result.Status );
+		Assert.Equal( bytes, File.ReadAllBytes( output ) );
+	}
+
 	/// <summary>Interactive left and right choices produce a complete merged file.</summary>
 	[Theory]
 	[InlineData( "l\n", "left" )]
@@ -543,6 +568,7 @@ public sealed class CommandTests {
 
 	/// <summary>Real editor processes get private fragments and leave no workspaces or backups behind.</summary>
 	[Theory]
+	[InlineData( "malformed", 1 )]
 	[InlineData( "in-place", 1 )]
 	[InlineData( "replace", 1 )]
 	[InlineData( "fail", 2 )]
@@ -558,7 +584,9 @@ public sealed class CommandTests {
 
 	private static async Task AssertEditorWorkspaceRemovedAsync( string action, int expectedStatus ) {
 		using var fixture = new FileFixture();
-		var left = fixture.Write( "left", "café\r\nlast" );
+		var left = "malformed" == action
+			? fixture.WriteBytes( "left", [ 0x80, .."café\r\nlast"u8, 0xe2, 0x82 ] )
+			: fixture.Write( "left", "café\r\nlast" );
 		var right = fixture.Write( "right", "other\n" );
 		var output = fixture.Write( "out/merged", "original" );
 		var report = fixture.PathFor( "editor report" );
@@ -604,7 +632,11 @@ public sealed class CommandTests {
 		} else {
 			Assert.Empty( error.ToString() );
 		}
-		Assert.Equal( 1 == expectedStatus ? $"edited{Nl}end" : "original", File.ReadAllText( output ) );
+		if ( "malformed" == action ) {
+			Assert.Equal<byte>( [ 0xfe, .."edited"u8, ..Encoding.UTF8.GetBytes( Nl ), 0xff ], File.ReadAllBytes( output ) );
+		} else {
+			Assert.Equal( 1 == expectedStatus ? $"edited{Nl}end" : "original", File.ReadAllText( output ) );
+		}
 		Assert.Equal( output, Assert.Single( Directory.GetFileSystemEntries( fixture.PathFor( "out" ) ) ) );
 		Assert.Equal( File.ReadAllBytes( left ), File.ReadAllBytes( report + ".initial" ) );
 		var observations = File.ReadAllLines( report );

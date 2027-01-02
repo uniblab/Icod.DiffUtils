@@ -271,8 +271,17 @@ internal sealed class DiffCoordinator {
 		var oldInput = await this.LoadInputAsync( left, labelIndex: 0 ).ConfigureAwait( false );
 		var newInput = await this.LoadInputAsync( right, labelIndex: 1 ).ConfigureAwait( false );
 		var binary = !this.options.TreatAsText && ( oldInput.Document.ContainsNullByte || newInput.Document.ContainsNullByte );
+		var writer = this.writer;
+		if ( !binary && ( oldInput.Document.HasMalformedUtf8 || newInput.Document.HasMalformedUtf8 ) ) {
+			writer = new DiffOutputWriter(
+				this.options,
+				await ComparisonOutput.CreateAsync( this.context ).ConfigureAwait( false ),
+				this.context.StandardError,
+				this.context.CancellationToken
+			);
+		}
 		var edInputTrouble = !binary
-			&& await this.writer.WriteEdIncompleteWarningsAsync( oldInput, newInput ).ConfigureAwait( false );
+			&& await writer.WriteEdIncompleteWarningsAsync( oldInput, newInput ).ConfigureAwait( false );
 		if ( oldInput.Document.Bytes.Span.SequenceEqual( newInput.Document.Bytes.Span ) ) {
 			if ( !binary && EmitsUnchangedContent( this.options.OutputStyle ) ) {
 				var identicalScript = LineDiffEngine.Compare(
@@ -281,16 +290,16 @@ internal sealed class DiffCoordinator {
 					this.options.ComparisonPolicy,
 					this.context.CancellationToken
 				);
-				await this.writer.WriteAsync( oldInput, newInput, identicalScript ).ConfigureAwait( false );
+				await writer.WriteAsync( oldInput, newInput, identicalScript ).ConfigureAwait( false );
 			}
-			await this.writer.WriteIdenticalAsync( oldInput.HeaderName, newInput.HeaderName ).ConfigureAwait( false );
+			await writer.WriteIdenticalAsync( oldInput.HeaderName, newInput.HeaderName ).ConfigureAwait( false );
 			return edInputTrouble ? ComparisonStatus.Trouble : ComparisonStatus.Equal;
 		}
 		if ( binary ) {
 			if ( DiffOutputStyle.Brief == this.options.OutputStyle ) {
-				await this.writer.WriteAsync( oldInput, newInput, EmptyDifferentScript() ).ConfigureAwait( false );
+				await writer.WriteAsync( oldInput, newInput, EmptyDifferentScript() ).ConfigureAwait( false );
 			} else {
-				await this.writer.WriteBinaryDifferenceAsync( oldInput, newInput ).ConfigureAwait( false );
+				await writer.WriteBinaryDifferenceAsync( oldInput, newInput ).ConfigureAwait( false );
 			}
 			return ComparisonStatus.Different;
 		}
@@ -300,15 +309,15 @@ internal sealed class DiffCoordinator {
 			this.options.ComparisonPolicy,
 			this.context.CancellationToken
 		);
-		script = this.writer.ApplyDifferenceFilters( script );
+		script = writer.ApplyDifferenceFilters( script );
 		if ( !script.HasDifferences ) {
 			if ( EmitsUnchangedContent( this.options.OutputStyle ) ) {
-				await this.writer.WriteAsync( oldInput, newInput, script ).ConfigureAwait( false );
+				await writer.WriteAsync( oldInput, newInput, script ).ConfigureAwait( false );
 			}
-			await this.writer.WriteIdenticalAsync( oldInput.HeaderName, newInput.HeaderName ).ConfigureAwait( false );
+			await writer.WriteIdenticalAsync( oldInput.HeaderName, newInput.HeaderName ).ConfigureAwait( false );
 			return edInputTrouble ? ComparisonStatus.Trouble : ComparisonStatus.Equal;
 		}
-		await this.writer.WriteAsync( oldInput, newInput, script ).ConfigureAwait( false );
+		await writer.WriteAsync( oldInput, newInput, script ).ConfigureAwait( false );
 		return edInputTrouble ? ComparisonStatus.Trouble : ComparisonStatus.Different;
 	}
 

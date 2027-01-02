@@ -32,7 +32,7 @@ public static class LineNormalizer {
 		if ( policy.TabSize <= 0 ) {
 			throw new ArgumentOutOfRangeException( nameof( policy ), "TabSize must be positive." );
 		}
-		var value = line.Content;
+		var value = line.SourceContent;
 		if ( policy.StripTrailingCarriageReturn && 0 < value.Length && '\r' == value[^1] ) {
 			value = value[..^1];
 		}

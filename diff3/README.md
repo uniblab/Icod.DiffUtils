@@ -150,8 +150,9 @@ error. Cancellation returns 130.
 
 The project targets .NET 10 and is intended for Windows, Linux, and macOS.
 Three-way line comparison and conflict construction run in managed code.
-An input containing a NUL byte requires `--text`. Use valid UTF-8 for text
-merges. Malformed sequences can become replacement characters in the output.
+An input containing a NUL byte requires `--text`. Distinct malformed UTF-8
+bytes can produce a conflict even when the terminal renders identical glyphs.
+Reports, scripts and merged output retain those bytes from each input.
 
 ## AUTHORS
 

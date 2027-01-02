@@ -66,7 +66,13 @@ internal static class SDiffComparisonBuilder {
 				operationIndex++;
 			}
 			var difference = script.Differences[differenceIndex++];
-			var ignored = IsIgnored( difference, options, cancellationToken );
+			var ignored = LineFilter.IsIgnored(
+				difference,
+				options.IgnoreBlankLines,
+				options.ComparisonPolicy,
+				options.IgnoredLinePatterns,
+				cancellationToken
+			);
 			groups.Add( BuildDifferenceGroup( left, right, operations, start, operationIndex, !ignored, cancellationToken ) );
 		}
 		return new SDiffComparison( groups.AsReadOnly() );
@@ -155,51 +161,6 @@ internal static class SDiffComparisonBuilder {
 			rows.AsReadOnly(),
 			isDifferent
 		);
-	}
-
-	private static bool IsIgnored(
-		DifferenceBlock difference,
-		SDiffOptions options,
-		CancellationToken cancellationToken
-	) {
-		if ( !options.IgnoreBlankLines && 0 == options.IgnoredLinePatterns.Count ) {
-			return false;
-		}
-		var changed = difference.Operations
-			.Where( operation => EditOperationKind.Equal != operation.Kind )
-			.Select( operation => operation.Line )
-			.ToArray();
-		if ( 0 == changed.Length ) {
-			return false;
-		}
-		foreach ( var line in changed ) {
-			cancellationToken.ThrowIfCancellationRequested();
-			if ( options.IgnoreBlankLines && LineNormalizer.IsBlank( line, options.ComparisonPolicy ) ) {
-				continue;
-			}
-			var matched = false;
-			foreach ( var expression in options.IgnoredLinePatterns ) {
-				var result = expression.Match( GetComparableOutput( line, options ), cancellationToken: cancellationToken );
-				if ( !result.IsSuccess ) {
-					throw new IOException( result.Diagnostic?.Message ?? "regular-expression matching failed" );
-				}
-				if ( result.IsMatch ) {
-					matched = true;
-					break;
-				}
-			}
-			if ( !matched ) {
-				return false;
-			}
-		}
-		return true;
-	}
-
-	private static string GetComparableOutput( ComparisonLine line, SDiffOptions options ) {
-		var value = line.Content;
-		return options.ComparisonPolicy.StripTrailingCarriageReturn && value.EndsWith( '\r' )
-			? value[..^1]
-			: value;
 	}
 
 	private static char GetDifferenceMarker( ComparisonLine? left, ComparisonLine? right ) {

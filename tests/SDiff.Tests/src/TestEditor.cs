@@ -41,7 +41,11 @@ internal static class TestEditor {
 		if ( "in-place" != action ) {
 			File.Move( path, path + "~" );
 		}
-		await File.WriteAllTextAsync( path, "edited\nend" );
+		if ( "malformed" == action ) {
+			await File.WriteAllBytesAsync( path, (byte[])[ 0xfe, .."edited\n"u8, 0xff ] );
+		} else {
+			await File.WriteAllTextAsync( path, "edited\nend" );
+		}
 		var sharing = "cancel-held" == action ? FileShare.Read : FileShare.None;
 		using var handle = File.Open( path, FileMode.Open, FileAccess.Read, sharing );
 		await File.WriteAllLinesAsync( report + ".tmp", new[] { path, sharedAccess.ToString() } );

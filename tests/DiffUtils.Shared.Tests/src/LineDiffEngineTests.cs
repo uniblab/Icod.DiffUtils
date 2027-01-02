@@ -27,6 +27,45 @@ using Xunit;
 
 /// <summary>Checks minimum edit cost and the alignment shared by the comparison commands.</summary>
 public sealed class LineDiffEngineTests {
+	/// <summary>Opaque bytes remain distinct from one another and from real replacement characters.</summary>
+	[Theory]
+	[InlineData( "80", "81" )]
+	[InlineData( "FF", "EFBFBD" )]
+	[InlineData( "E282", "E283" )]
+	[InlineData( "EDA080", "EDB080" )]
+	[InlineData( "C080", "C180" )]
+	[InlineData( "80FF", "FF80" )]
+	public void MalformedUtf8RetainsByteIdentity( string first, string second ) {
+		var before = ComparisonDocumentReader.Decode( Convert.FromHexString( first ) );
+		var after = ComparisonDocumentReader.Decode( Convert.FromHexString( second ) );
+		var policy = new LineComparisonPolicy { IgnoreCase = true, IgnoreAllSpace = true };
+		Assert.True( LineDiffEngine.Compare( before.Lines, after.Lines, policy ).HasDifferences );
+		Assert.False( LineDiffEngine.Compare( before.Lines, before.Lines, policy ).HasDifferences );
+	}
+
+	/// <summary>Normalization still applies to the valid text surrounding an opaque byte.</summary>
+	[Fact]
+	public void MalformedUtf8KeepsTextComparisonPolicyAndFinalLineState() {
+		var before = ComparisonDocumentReader.Decode( [ .."é "u8, 0xfe, 13, 10 ] );
+		var after = ComparisonDocumentReader.Decode( [ .."É"u8, 0xfe, 10 ] );
+		var incomplete = ComparisonDocumentReader.Decode( [ .."É"u8, 0xfe ] );
+		var policy = new LineComparisonPolicy { IgnoreCase = true, IgnoreAllSpace = true };
+		Assert.False( LineDiffEngine.Compare( before.Lines, after.Lines, policy ).HasDifferences );
+		Assert.True( LineDiffEngine.Compare( before.Lines, incomplete.Lines, policy ).HasDifferences );
+	}
+
+	[Fact]
+	public void MalformedUtf8DisplayAndRecordCopiesKeepTheirContracts() {
+		var before = ComparisonDocumentReader.Decode( [ 0x80 ] ).Lines[0];
+		var again = ComparisonDocumentReader.Decode( [ 0x80 ] ).Lines[0];
+		var other = ComparisonDocumentReader.Decode( [ 0x81 ] ).Lines[0];
+		Assert.Equal( "\uFFFD", before.Content );
+		Assert.Equal( before, again );
+		Assert.NotEqual( before, other );
+		Assert.Equal( new ComparisonLine( "edited", false ), before with { Content = "edited" } );
+		Assert.Equal( ComparisonDocumentReader.Decode( [ 0x80, 10 ] ).Lines[0], before with { HasLineTerminator = true } );
+	}
+
 	/// <summary>Line comparison policy determines which unchanged lines separate edit blocks.</summary>
 	[Fact]
 	public void NormalizedMatchSeparatesChangesEvenWhenContextJoinsTheHunks() {

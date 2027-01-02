@@ -159,19 +159,7 @@ public sealed class ProcessSDiffEditor : ISDiffEditor {
 		await using var writer = new StreamWriter( stream, new UTF8Encoding( false ), 65536, leaveOpen: false ) {
 			NewLine = Environment.NewLine
 		};
-		foreach ( var line in lines ) {
-			cancellationToken.ThrowIfCancellationRequested();
-			var content = line.Content;
-			if ( line.HasLineTerminator
-				&& writer.NewLine.StartsWith( '\r' )
-				&& content.EndsWith( '\r' ) ) {
-				content = content[..^1];
-			}
-			await writer.WriteAsync( content.AsMemory(), cancellationToken ).ConfigureAwait( false );
-			if ( line.HasLineTerminator ) {
-				await writer.WriteLineAsync( ReadOnlyMemory<char>.Empty, cancellationToken ).ConfigureAwait( false );
-			}
-		}
+		await SDiffMergeEngine.WriteLinesAsync( writer, lines, cancellationToken ).ConfigureAwait( false );
 		await writer.FlushAsync( cancellationToken ).ConfigureAwait( false );
 	}
 

@@ -21,10 +21,34 @@
 
 namespace Icod.DiffUtils.Shared.Lines;
 
+using System.Text;
+using System.Text.Unicode;
+
 /// <summary>Represents one logical input line while retaining whether it ended with a line-feed byte.</summary>
-/// <param name="Content">The decoded line content without the terminating line feed.</param>
+/// <param name="Content">The display text without the terminating line feed. Invalid UTF-8 is shown as U+FFFD.</param>
 /// <param name="HasLineTerminator">Whether the source line ended with a line-feed byte.</param>
 public sealed record ComparisonLine(
 	string Content,
 	bool HasLineTerminator
-);
+) {
+	// Keep a single string per line. Only display access needs replacement characters.
+	internal string SourceContent { get; private init; } = Content;
+	internal bool HasMalformedUtf8 { get; private init; }
+
+	internal ComparisonLine( ReadOnlySpan<byte> bytes, bool terminated )
+		: this( string.Empty, terminated ) {
+		this.HasMalformedUtf8 = !Utf8.IsValid( bytes );
+		this.SourceContent = this.HasMalformedUtf8
+			? ComparisonUtf8.DecodeMalformed( bytes )
+			: Encoding.UTF8.GetString( bytes );
+	}
+
+	/// <summary>Gets the display text or replaces it, discarding any prior byte identity.</summary>
+	public string Content {
+		get => this.HasMalformedUtf8 ? ComparisonUtf8.Display( this.SourceContent ) : this.SourceContent;
+		init {
+			this.SourceContent = value;
+			this.HasMalformedUtf8 = false;
+		}
+	}
+}

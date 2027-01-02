@@ -39,6 +39,9 @@
 		<PlatformTarget>AnyCPU</PlatformTarget>
 	</PropertyGroup>
 	<ItemGroup>
+		<InternalsVisibleTo Include="diff" />
+		<InternalsVisibleTo Include="diff3" />
+		<InternalsVisibleTo Include="sdiff" />
 		<PackageReference Include="Icod.CommandFramework" Version="3.0.0" />
 	</ItemGroup>
 	<PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
@@ -65,7 +68,7 @@
 	</PropertyGroup>
 	<PropertyGroup>
 		<Description>Managed .NET library for line comparisons, Myers edit scripts, context hunks, three-way merges and side-by-side text layout.</Description>
-		<PackageReleaseNotes>Fixes Myers edit scripts that combined changes separated by an unchanged line. Side-by-side layout now accounts for Unicode display widths, tab stops and cursor movement. Requires Icod.CommandFramework 3.0.0. The public API is unchanged.</PackageReleaseNotes>
+		<PackageReleaseNotes>Distinguishes malformed UTF-8 bytes and literal replacement characters in two-way and three-way comparisons. Fixes Myers edit scripts that combined changes separated by an unchanged line. Side-by-side layout now accounts for Unicode display widths, tab stops and cursor movement. Requires Icod.CommandFramework 3.0.0. The public API is unchanged.</PackageReleaseNotes>
 		<PackageProjectUrl>https://github.com/uniblab/Icod.DiffUtils</PackageProjectUrl>
 		<RepositoryType>git</RepositoryType>
 		<RepositoryUrl>https://github.com/uniblab/Icod.DiffUtils</RepositoryUrl>

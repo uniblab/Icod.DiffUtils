@@ -22,7 +22,6 @@
 namespace Icod.DiffUtils.Shared.Lines;
 
 using System.Buffers;
-using System.Text;
 
 /// <summary>Reads a comparison input as line-preserving UTF-8 text while retaining incomplete-line state.</summary>
 public static class ComparisonDocumentReader {
@@ -55,21 +54,22 @@ public static class ComparisonDocumentReader {
 		var sourceBytes = ownedBytes.AsSpan();
 		var lines = new List<ComparisonLine>();
 		var containsNull = sourceBytes.IndexOf( (byte)0 ) >= 0;
+		var malformed = false;
 		var start = 0;
 		for ( var index = 0; index < sourceBytes.Length; index++ ) {
 			if ( (byte)'\n' != sourceBytes[index] ) {
 				continue;
 			}
-			lines.Add( new ComparisonLine( DecodeText( sourceBytes[start..index] ), true ) );
+			var line = new ComparisonLine( sourceBytes[start..index], true );
+			malformed |= line.HasMalformedUtf8;
+			lines.Add( line );
 			start = index + 1;
 		}
 		if ( start < sourceBytes.Length ) {
-			lines.Add( new ComparisonLine( DecodeText( sourceBytes[start..] ), false ) );
+			var line = new ComparisonLine( sourceBytes[start..], false );
+			malformed |= line.HasMalformedUtf8;
+			lines.Add( line );
 		}
-		return new ComparisonDocument( ownedBytes, lines.AsReadOnly(), containsNull );
-	}
-
-	private static string DecodeText( ReadOnlySpan<byte> bytes ) {
-		return Encoding.UTF8.GetString( bytes );
+		return new ComparisonDocument( ownedBytes, lines.AsReadOnly(), containsNull ) { HasMalformedUtf8 = malformed };
 	}
 }

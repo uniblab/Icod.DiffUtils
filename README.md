@@ -36,14 +36,17 @@ To run the individual commands with just the .NET 10 runtime, follow the
 below.
 
 Use `diffutil cmp` for byte-for-byte verification. The line-oriented commands
-expect UTF-8 text. With malformed UTF-8, distinct byte sequences can decode to
-the same replacement character and compare equal. Merging such files can
-change their bytes. For inputs containing a NUL byte, `sdiff -o` can replace
-the destination with an empty file without prompting. See the
+decode UTF-8 and preserve each malformed byte as a distinct unit. Text options
+such as `-i` still apply to the surrounding text. For inputs containing a
+NUL byte, `sdiff -o` can replace the destination with an empty file without
+prompting. See the
 [merge output rules](https://github.com/uniblab/Icod.DiffUtils/blob/main/sdiff/README.md#merge-output).
 
 ## What's new in 1.0.5
 
+- `diff`, `diff3` and `sdiff` distinguish malformed UTF-8 bytes from each other
+  and from an actual U+FFFD character. Output retains the selected bytes,
+  including in conflict regions and interactive merge files.
 - An unchanged line between two edits now keeps the edits separate. This
   restores independent choices in `sdiff` and avoids false conflicts in `diff3`.
 - Recursive `diff` reports directory loops and continues comparing later entries.
