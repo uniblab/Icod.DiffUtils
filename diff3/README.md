@@ -43,7 +43,7 @@ The implementation does not shell out to an external `diff` executable. The GNU 
     Append `w` and `q` commands to generated ed scripts.
 
 -m, --merge
-    Output the merged file directly.
+    Write the merged text to standard output. Defaults to -A.
 
 -a, --text
     Treat all inputs as text.
@@ -55,7 +55,8 @@ The implementation does not shell out to an external `diff` executable. The GNU 
     Prepend a tab to normal-format content.
 
 -L, --label=LABEL
-    Use LABEL in conflict markers. May be supplied up to three times.
+    Set a conflict label for MYFILE, OLDFILE or YOURFILE, in that order.
+    Supply up to three labels in a conflict-marking mode.
 
 --diff-program=PROGRAM
     Recognized for GNU compatibility but deliberately rejected because this
@@ -72,18 +73,85 @@ The implementation does not shell out to an external `diff` executable. The GNU 
 
 `MYFILE` is the user's version, `OLDFILE` is the common ancestor, and `YOURFILE` is the other version. A single operand may be `-` to read that input from standard input.
 
-## EXIT STATUS
+## EXAMPLES
+
+### Combine independent changes
+
+In a POSIX shell, put the common version in the middle. One person changed
+the color and the other changed the size. The unchanged `mode` line separates
+the edits.
+
+```sh
+printf 'color=blue\nmode=safe\nsize=10\n' > base.txt
+printf 'color=red\nmode=safe\nsize=10\n' > mine.txt
+printf 'color=blue\nmode=safe\nsize=12\n' > yours.txt
+diffutil diff3 -m mine.txt base.txt yours.txt > merged.txt
+```
+
+The command returns 0 and `merged.txt` contains both changes.
 
 ```text
-0    The requested comparison or merge completed without an unresolved overlap.
-1    The selected output contains an overlapping/conflicting change.
-2    An invocation, I/O, or other operational error occurred.
-130  The operation was cancelled.
+color=red
+mode=safe
+size=12
 ```
+
+Always redirect to a separate file. Redirecting to an input can truncate it
+before `diff3` reads it. Review the result and exit status before replacing
+any input.
+
+### Inspect a conflict
+
+Now both people have changed the color. Run a report first, then request
+a merge with explicit labels.
+
+```sh
+printf 'color=green\nmode=safe\nsize=10\n' > yours.txt
+diffutil diff3 mine.txt base.txt yours.txt
+diffutil diff3 -m -L mine -L base -L yours mine.txt base.txt yours.txt > review.txt
+```
+
+The report identifies the change with `====` and returns 0. The merge
+returns 1 and writes the following text to `review.txt`.
+
+    <<<<<<< mine
+    color=red
+    ||||||| base
+    color=blue
+    =======
+    color=green
+    >>>>>>> yours
+    mode=safe
+    size=10
+
+Choose the intended color and remove the marker lines and unwanted versions.
+Use `-m -E` to show only the two competing versions in each conflict.
+
+## EXIT STATUS
+
+The status depends on the output mode. Choose at most one of the six
+selection options below. Each produces an `ed` script by default. Add `-m`
+to emit merged text using the same selection.
+
+| Mode | Handling of changes | Status on completion |
+|---|---|---|
+| Default report | Describe the differences among all three inputs. | 0 even for overlapping changes |
+| `-A` (the default with `-m`) | Include independent changes and mark conflicts, including when only the ancestor differs. | 1 if any conflict is marked, otherwise 0 |
+| `-E` | Apply independent changes and mark competing edits from the two versions. | 1 if any overlap is marked, otherwise 0 |
+| `-X` | Mark only competing edits and skip other changes from `YOURFILE`. | 1 if any overlap is marked, otherwise 0 |
+| `-e` | Take changes from `YOURFILE`, including competing edits. | 0 |
+| `-3` | Take only independent changes from `YOURFILE`. | 0 |
+| `-x` | Take only competing edits from `YOURFILE`. | 0 |
+
+In every mode, status 2 indicates an invocation, I/O or other operational
+error. Cancellation returns 130.
 
 ## PLATFORM NOTES
 
-The project targets .NET 10 and is intended for Windows, Linux, and macOS. Three-way line comparison and conflict construction are platform-neutral and run entirely in managed code. Binary input requires `--text` for line-oriented three-way comparison.
+The project targets .NET 10 and is intended for Windows, Linux, and macOS.
+Three-way line comparison and conflict construction run in managed code.
+An input containing a NUL byte requires `--text`. Use valid UTF-8 for text
+merges. Malformed sequences can become replacement characters in the output.
 
 ## AUTHORS
 

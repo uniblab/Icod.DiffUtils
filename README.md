@@ -31,6 +31,16 @@ diffutil diff -u before.txt after.txt
 
 For an existing global installation, run `dotnet tool update --global Icod.DiffUtils`.
 The `diff` command returns 0 for equal files, 1 for differences and 2 for trouble.
+To run the individual commands with just the .NET 10 runtime, follow the
+[standalone installation instructions](https://github.com/uniblab/Icod.DiffUtils/blob/main/README.md#traditional-executables)
+below.
+
+Use `diffutil cmp` for byte-for-byte verification. The line-oriented commands
+expect UTF-8 text. With malformed UTF-8, distinct byte sequences can decode to
+the same replacement character and compare equal. Merging such files can
+change their bytes. For inputs containing a NUL byte, `sdiff -o` can replace
+the destination with an empty file without prompting. See the
+[merge output rules](https://github.com/uniblab/Icod.DiffUtils/blob/main/sdiff/README.md#merge-output).
 
 ## What's new in 1.0.5
 
@@ -170,18 +180,54 @@ dependent single-file archives containing all five executable entry points
 (`cmp`, `diff`, `diff3`, `sdiff`, and `diffutil`) plus the repository `LICENSE`
 and `README.md`.
 
-Automated release archives are built for:
+Install the .NET 10 runtime for your architecture. From the same
+[GitHub release](https://github.com/uniblab/Icod.DiffUtils/releases), download
+`SHA256SUMS.txt` and the ZIP for your system into an empty directory.
 
-```text
-win-x64
-win-arm64
-linux-x64
-linux-arm64
-osx-x64
-osx-arm64
+| System | x64 | ARM64 |
+|---|---|---|
+| Windows | `win-x64` | `win-arm64` |
+| Linux | `linux-x64` | `linux-arm64` |
+| macOS | `osx-x64` | `osx-arm64` |
+
+Run the appropriate example in that directory, adjusting the version and
+platform in `dir` to match the ZIP. Each example checks just the selected
+archive before extracting it. Stop if the checksum is missing or fails.
+
+**Windows x64 (PowerShell)**
+
+```powershell
+$dir = 'Icod.DiffUtils-1.0.5-win-x64'
+$zip = "$dir.zip"
+$hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+if ((Get-Content -LiteralPath .\SHA256SUMS.txt -ErrorAction Stop) -notcontains "$hash  $zip") {
+    throw "Missing or incorrect checksum for $zip"
+}
+Expand-Archive -LiteralPath $zip -DestinationPath . -ErrorAction Stop
+& ".\$dir\diffutil.exe" --version
 ```
 
-The archives require a .NET 10 runtime.
+**Linux x64**
+
+```sh
+dir=Icod.DiffUtils-1.0.5-linux-x64
+awk -v zip="$dir.zip" '$2 == zip' SHA256SUMS.txt | sha256sum -c - &&
+    unzip "$dir.zip" && "./$dir/diffutil" --version
+```
+
+**macOS on Apple silicon**
+
+```sh
+dir=Icod.DiffUtils-1.0.5-osx-arm64
+awk -v zip="$dir.zip" '$2 == zip' SHA256SUMS.txt | shasum -a 256 -c - &&
+    unzip "$dir.zip" && "./$dir/diffutil" --version
+```
+
+Keep the extracted directory. From inside it, use `.\diff.exe` in PowerShell
+or `./diff` in a Unix shell to select the downloaded executable even if your
+shell already provides a command named `diff`.
+
+### Publishing a release
 
 A `v<semver>` tag on a commit contained in `main` starts the Release publication
 workflow. The tag version must match the package version derived from
@@ -196,7 +242,8 @@ and release instructions.
 
 ## Building
 
-The repository requires a .NET 10 SDK.
+The repository requires a .NET 10 SDK. The build wrappers also require
+Windows PowerShell (`powershell`) on Windows or PowerShell (`pwsh`) on Unix.
 
 On Windows:
 
