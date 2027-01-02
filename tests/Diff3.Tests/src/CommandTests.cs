@@ -71,6 +71,19 @@ public sealed class CommandTests {
 		Assert.Equal( $"new{Nl}", result.Output );
 	}
 
+	/// <summary>A shared replacement and an independent local edit do not conflict in show-overlap mode.</summary>
+	[Fact]
+	public async Task ShowOverlapKeepsAnIndependentEditAfterOneCommonLine() {
+		using var fixture = new FileFixture();
+		var mine = fixture.Write( "mine", "changed\nsame\nlocal\n" );
+		var older = fixture.Write( "older", "first\nsame\nlast\n" );
+		var yours = fixture.Write( "yours", "changed\nsame\nlast\n" );
+		var result = await RunAsync( "-mE", mine, older, yours );
+		Assert.Equal( 0, result.Status );
+		Assert.Equal( $"changed{Nl}same{Nl}local{Nl}", result.Output );
+		Assert.Empty( result.Error );
+	}
+
 	/// <summary>Default merge mode marks a true overlap with all three labels.</summary>
 	[Fact]
 	public async Task MergeMarksThreeWayConflict() {

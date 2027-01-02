@@ -104,50 +104,59 @@ public static class LineDiffEngine {
 		}
 		var offset = maximum + 1;
 		var frontier = new int[( maximum * 2 ) + 3];
-		var trace = new List<int[]>( maximum + 1 );
-		frontier[offset + 1] = 0;
+		var trace = new List<(int X, int Y)[]>();
 		for ( var distance = 0; distance <= maximum; distance++ ) {
 			cancellationToken.ThrowIfCancellationRequested();
-			trace.Add( (int[])frontier.Clone() );
+			// Only diagonals -distance, -distance + 2, ..., distance are reachable.
+			var predecessors = new (int X, int Y)[distance + 1];
+			trace.Add( predecessors );
 			for ( var diagonal = -distance; diagonal <= distance; diagonal += 2 ) {
 				var index = offset + diagonal;
-				var x = diagonal == -distance || ( diagonal != distance && frontier[index - 1] <= frontier[index + 1] )
-					? frontier[index + 1]
-					: frontier[index - 1] + 1;
+				var insert = diagonal == -distance
+					|| ( diagonal != distance && PreferInsertion( frontier[index - 1], frontier[index + 1], diagonal ) );
+				var x = insert ? frontier[index + 1] : frontier[index - 1] + 1;
 				var y = x - diagonal;
-				while ( x < oldCount && y < newCount && string.Equals( oldKeys[x], newKeys[y], StringComparison.Ordinal ) ) {
+				predecessors[( distance + diagonal ) / 2] = insert ? (x, y - 1) : (x - 1, y);
+				while ( Matches( x, y ) ) {
 					x++;
 					y++;
 				}
 				frontier[index] = x;
 				if ( oldCount <= x && newCount <= y ) {
-					return Backtrack( oldLines, newLines, trace, distance, offset, cancellationToken );
+					return Backtrack( oldLines, newLines, trace, cancellationToken );
 				}
 			}
 		}
 		throw new InvalidOperationException( "The line difference engine failed to construct an edit path." );
+
+		bool PreferInsertion( int deleteFromX, int insertFromX, int diagonal ) {
+			// Deletion advances x by one. Insertion leaves x unchanged.
+			if ( deleteFromX != insertFromX ) {
+				return deleteFromX < insertFromX;
+			}
+			// With equal starting positions, preserve the repeated-line alignment only
+			// if an immediate match takes the insertion to the same point as deletion.
+			return Matches( insertFromX, insertFromX - diagonal );
+		}
+
+		bool Matches( int x, int y ) {
+			return x < oldCount && y < newCount && string.Equals( oldKeys[x], newKeys[y], StringComparison.Ordinal );
+		}
 	}
 
 	private static List<EditOperation> Backtrack(
 		IReadOnlyList<ComparisonLine> oldLines,
 		IReadOnlyList<ComparisonLine> newLines,
-		IReadOnlyList<int[]> trace,
-		int finalDistance,
-		int offset,
+		IReadOnlyList<(int X, int Y)[]> trace,
 		CancellationToken cancellationToken
 	) {
 		var operations = new List<EditOperation>( oldLines.Count + newLines.Count );
 		var x = oldLines.Count;
 		var y = newLines.Count;
-		for ( var distance = finalDistance; 0 < distance; distance-- ) {
+		for ( var distance = trace.Count - 1; 0 < distance; distance-- ) {
 			cancellationToken.ThrowIfCancellationRequested();
-			var frontier = trace[distance];
 			var diagonal = x - y;
-			var previousDiagonal = diagonal == -distance || ( diagonal != distance && frontier[offset + diagonal - 1] <= frontier[offset + diagonal + 1] )
-				? diagonal + 1
-				: diagonal - 1;
-			var previousX = frontier[offset + previousDiagonal];
-			var previousY = previousX - previousDiagonal;
+			var (previousX, previousY) = trace[distance][( distance + diagonal ) / 2];
 			while ( previousX < x && previousY < y ) {
 				x--;
 				y--;

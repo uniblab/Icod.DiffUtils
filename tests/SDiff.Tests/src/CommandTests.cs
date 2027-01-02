@@ -206,6 +206,19 @@ public sealed class CommandTests {
 		Assert.Contains( "%", result.Output, StringComparison.Ordinal );
 	}
 
+	/// <summary>A single common line keeps adjacent merge decisions independent.</summary>
+	[Fact]
+	public async Task OneCommonLineAllowsTwoMergeChoices() {
+		using var fixture = new FileFixture();
+		var left = fixture.Write( "left", "left\nsame\nleft2\n" );
+		var right = fixture.Write( "right", "right\nsame\nright2\n" );
+		var output = fixture.PathFor( "merged" );
+		var result = await RunWithInputAsync( "l\nr\n", "-o", output, left, right );
+		Assert.Equal( 1, result.Status );
+		Assert.Equal( 2, result.Output.Count( character => '%' == character ) );
+		Assert.Equal( $"left{Nl}same{Nl}right2{Nl}", File.ReadAllText( output ) );
+		Assert.Empty( result.Error );
+	}
 
 	/// <summary>Interactive output preserves a single carriage return from CRLF input.</summary>
 	[Fact]
